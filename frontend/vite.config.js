@@ -1,31 +1,44 @@
-import { defineConfig } from 'vite';
+import path from 'node:path';
+import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 
-export default defineConfig({
-  plugins: [react()],
-  server: {
-    port: 5173,
-    proxy: {
-      '/user': {
-        target: 'http://localhost:8080',
+export default defineConfig(({ mode }) => {
+  const rootEnvDir = path.resolve(process.cwd(), '..');
+  const env = loadEnv(mode, rootEnvDir, '');
+  const backendTarget = env.VITE_BACKEND_TARGET || 'http://127.0.0.1:8080';
+
+  const proxyRoutes = [
+    '/api',
+    '/health',
+    '/user',
+    '/doctor',
+    '/doctor-slots',
+    '/appointment',
+    '/medical-records',
+  ];
+
+  const proxyConfig = Object.fromEntries(
+    proxyRoutes.map((route) => [
+      route,
+      {
+        target: backendTarget,
         changeOrigin: true,
       },
-      '/doctor': {
-        target: 'http://localhost:8080',
-        changeOrigin: true,
-      },
-      '/doctor-slots': {
-        target: 'http://localhost:8080',
-        changeOrigin: true,
-      },
-      '/appointment': {
-        target: 'http://localhost:8080',
-        changeOrigin: true,
-      },
-      '/medical-records': {
-        target: 'http://localhost:8080',
-        changeOrigin: true,
-      },
+    ])
+  );
+
+  return {
+    envDir: '..',
+    plugins: [react()],
+    server: {
+      host: true,
+      port: 5173,
+      proxy: proxyConfig,
     },
-  },
+    preview: {
+      host: true,
+      port: 4173,
+      proxy: proxyConfig,
+    },
+  };
 });

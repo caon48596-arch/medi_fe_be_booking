@@ -1,41 +1,126 @@
 import axios from 'axios';
 
-// Lấy URL cấu hình từ localStorage hoặc biến môi trường hoặc mặc định relative URL '' để đi qua Vite dev proxy
+const STORAGE_KEY = 'EMEDICAL_API_URL';
+
+const isLocalHostname = (hostname) =>
+  !hostname ||
+  hostname === 'localhost' ||
+  hostname === '127.0.0.1' ||
+  hostname === '[::1]';
+
+const pointsToLocalhost = (url) =>
+  /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(\/|$)/i.test(url);
+
+// Chuẩn hóa Base URL: bỏ dấu '/' dư ở cuối và bỏ hậu tố '/api' (vì các route đã có tiền tố '/api/...')
+export const normalizeBaseUrl = (rawUrl) => {
+  if (!rawUrl || !rawUrl.trim()) return '';
+  let cleaned = rawUrl.trim().replace(/\/+$/, '');
+
+  // Hỗ trợ cú pháp rút gọn ":8080" -> tự động ghép với IP/Domain của máy chủ EC2 hiện tại
+  if (cleaned.startsWith(':') && typeof window !== 'undefined') {
+    cleaned = `${window.location.protocol}//${window.location.hostname}${cleaned}`;
+  }
+
+  if (cleaned.toLowerCase().endsWith('/api')) {
+    cleaned = cleaned.slice(0, -4).replace(/\/+$/, '');
+  }
+
+  return cleaned;
+};
+
+// Tự động xác định API Base URL tương thích với mọi máy chủ EC2, Nginx Reverse Proxy, Docker, JAR và Local
 export const getBaseUrl = () => {
-  const custom = localStorage.getItem('EMEDICAL_API_URL');
-  if (custom && custom.trim()) return custom.trim();
-  if (import.meta.env.VITE_API_URL) return import.meta.env.VITE_API_URL;
-  // Mặc định '' giúp frontend gọi cùng origin (Vite dev proxy tự forward sang port 8080)
-  // Loại bỏ hoàn toàn lỗi Network Error do CORS hoặc sai khác port/IP
+  const onRemoteServer =
+    typeof window !== 'undefined' && !isLocalHostname(window.location.hostname);
+
+  const custom =
+    typeof window !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null;
+  if (custom && custom.trim()) {
+    const normalizedCustom = normalizeBaseUrl(custom);
+    // Tránh lỗi kẹt URL localhost cũ khi ứng dụng đang chạy trên IP/Domain EC2 thực tế
+    if (!(onRemoteServer && pointsToLocalhost(normalizedCustom))) {
+      return normalizedCustom;
+    }
+  }
+
+  const runtimeUrl =
+    typeof window !== 'undefined' && window.__EMEDICAL_CONFIG__?.API_URL
+      ? normalizeBaseUrl(window.__EMEDICAL_CONFIG__.API_URL)
+      : '';
+  if (runtimeUrl && !(onRemoteServer && pointsToLocalhost(runtimeUrl))) {
+    return runtimeUrl;
+  }
+
+  const envUrl = import.meta.env.VITE_API_URL
+    ? normalizeBaseUrl(import.meta.env.VITE_API_URL)
+    : '';
+  if (envUrl && !(onRemoteServer && pointsToLocalhost(envUrl))) {
+    return envUrl;
+  }
+
+  // Mặc định '' (Same-Origin): tự động gọi tới <origin hiện tại>/api/...
+  // Tương thích tức thì với mọi IP Public EC2 / Elastic IP / Domain qua Nginx (:80/:443), Spring Boot JAR (:8080) hoặc Vite Proxy (:5173)
   return '';
 };
 
 export const setBaseUrl = (url) => {
-  if (!url || !url.trim()) {
-    localStorage.removeItem('EMEDICAL_API_URL');
+  const normalized = normalizeBaseUrl(url);
+  if (!normalized) {
+    localStorage.removeItem(STORAGE_KEY);
   } else {
-    localStorage.setItem('EMEDICAL_API_URL', url.trim().replace(/\/$/, ''));
+    localStorage.setItem(STORAGE_KEY, normalized);
   }
 };
 
-const createClient = () => {
+export const getDirectServerPortUrl = (port = 8080) => {
+  if (typeof window === 'undefined') return `http://localhost:${port}`;
+  return `${window.location.protocol}//${window.location.hostname}:${port}`;
+};
+
+export const getEffectiveApiUrl = () => {
+  const base = getBaseUrl();
+  if (base) return `${base}/api`;
+  if (typeof window !== 'undefined') return `${window.location.origin}/api`;
+  return '/api';
+};
+
+export const createClient = (overrideBaseUrl = null) => {
+  const resolvedBaseUrl =
+    overrideBaseUrl !== null ? normalizeBaseUrl(overrideBaseUrl) : getBaseUrl();
+
   const instance = axios.create({
-    baseURL: getBaseUrl(),
-    withCredentials: true, // Cho phép gửi và lưu Cookie Session (JSESSIONID) với Redis Session
+    baseURL: resolvedBaseUrl,
+    withCredentials: true, // Gửi và lưu Cookie Session (SESSION / JSESSIONID) với Spring Session Redis
     headers: {
       'Content-Type': 'application/json',
+      Accept: 'application/json',
     },
   });
 
-  // Interceptor tự động bắt lỗi trả về thông điệp rõ ràng
+  // Interceptor tự động kiểm tra định dạng phản hồi và chuẩn hóa thông báo lỗi
   instance.interceptors.response.use(
-    (response) => response.data,
+    (response) => {
+      const contentType = response.headers?.['content-type'] || '';
+      if (
+        typeof response.data === 'string' &&
+        (contentType.includes('text/html') ||
+          response.data.trim().toLowerCase().startsWith('<!doctype html'))
+      ) {
+        return Promise.reject(
+          new Error(
+            'API trả về HTML thay vì JSON. Vui lòng kiểm tra cấu hình Nginx Reverse Proxy (/api/) hoặc chọn kết nối cổng :8080 trong phần Cài đặt.'
+          )
+        );
+      }
+      return response.data;
+    },
     (error) => {
+      const targetEndpoint = resolvedBaseUrl || (typeof window !== 'undefined' ? window.location.origin : 'máy chủ');
       const message =
         error.response?.data?.message ||
         error.response?.data?.error ||
         (error.message === 'Network Error'
-          ? 'Không thể kết nối đến máy chủ Backend (Port 8080). Vui lòng đảm bảo Backend Spring Boot đã được khởi động.'
+          ? `Không thể kết nối đến máy chủ Backend (${targetEndpoint}/api). Vui lòng kiểm tra dịch vụ Backend hoặc cấu hình Reverse Proxy trên máy chủ.`
           : error.message) ||
         'Lỗi kết nối tới máy chủ';
       return Promise.reject(new Error(message));
@@ -45,86 +130,143 @@ const createClient = () => {
   return instance;
 };
 
+// ==================== SYSTEM HEALTH API ====================
+export const healthApi = {
+  check: (overrideBaseUrl = null) => createClient(overrideBaseUrl).get('/api/health'),
+};
+
 // ==================== USER APIs ====================
 export const userApi = {
   // Đăng ký bệnh nhân nội bộ (không yêu cầu OTP khi đăng ký)
-  register: (data) => createClient().post('/user/register', data),
+  register: (data) => createClient().post('/api/user/register', data),
   // Đăng nhập bệnh nhân (bước 1: gửi user/pass để nhận OTP; bước 2: gửi kèm otp để hoàn tất)
-  login: (data) => createClient().post('/user/login', data),
+  login: (data) => createClient().post('/api/user/login', data),
   // Xác nhận OTP đăng nhập bệnh nhân
-  verifyLoginOtp: (data) => createClient().post('/user/verify-login-otp', {
-    username: data.username,
-    email: data.email,
-    otp: Number(data.otp),
-  }),
-  verifyOtp: (data) => createClient().post('/user/verify-otp', {
-    email: data.email,
-    username: data.username,
-    otp: Number(data.otp),
-  }),
-  logout: (username) => createClient().post('/user/logout', { username }),
+  verifyLoginOtp: (data) =>
+    createClient().post('/api/user/verify-login-otp', {
+      username: data.username,
+      email: data.email,
+      otp: Number(data.otp),
+    }),
+  verifyOtp: (data) =>
+    createClient().post('/api/user/verify-otp', {
+      email: data.email,
+      username: data.username,
+      otp: Number(data.otp),
+    }),
+  logout: (username) => createClient().post('/api/user/logout', { username }),
   getAppointments: (username, id) => {
     const params = {};
     if (username) params.username = username;
     if (id) params.id = id;
-    return createClient().get('/user/get', { params });
+    return createClient().get('/api/user/get', { params });
   },
-  bookAppointment: (data) => createClient().post('/user/booking', data),
-  getUser: (id) => createClient().get(`/user/getuser/${id}`),
-  getProfile: (username) => createClient().get('/user/profile', { params: username ? { username } : {} }),
-  getAllUsers: () => createClient().get('/user/all'),
-  updateUser: (id, data) => createClient().put(`/user/updateUser/${id}`, data),
-  deleteUser: (id) => createClient().delete(`/user/deleteUser/${id}`),
+  bookAppointment: (data) => createClient().post('/api/user/booking', data),
+  getUser: (id) => createClient().get(`/api/user/getuser/${id}`),
+  getProfile: (username) =>
+    createClient().get('/api/user/profile', { params: username ? { username } : {} }),
+  getAllUsers: () => createClient().get('/api/user/all'),
+  updateUser: (id, data) => createClient().put(`/api/user/updateUser/${id}`, data),
+  deleteUser: (id) => createClient().delete(`/api/user/deleteUser/${id}`),
 };
 
 // ==================== DOCTOR APIs ====================
 export const doctorApi = {
   // Đăng ký bác sĩ nội bộ (không yêu cầu OTP khi đăng ký)
-  register: (data) => createClient().post('/doctor/register', data),
+  register: (data) => createClient().post('/api/doctor/register', data),
   // Đăng nhập bác sĩ (bước 1: gửi user/pass để nhận OTP; bước 2: gửi kèm otp để hoàn tất)
-  login: (data) => createClient().post('/doctor/login', data),
+  login: (data) => createClient().post('/api/doctor/login', data),
   // Xác nhận OTP đăng nhập bác sĩ
-  verifyLoginOtp: (data) => createClient().post('/doctor/verify-login-otp', {
-    username: data.username,
-    email: data.email,
-    otp: Number(data.otp),
-  }),
-  verifyOtp: (data) => createClient().post('/doctor/verify-otp', {
-    email: data.email,
-    username: data.username,
-    otp: Number(data.otp),
-  }),
-  logout: (username) => createClient().post('/doctor/logout', { username }),
-  getAll: () => createClient().get('/doctor/list'),
-  getSlots: (username) => createClient().get(`/doctor/${encodeURIComponent(username)}/slots`),
-  getAppointments: (doctorId) => createClient().get(`/doctor/${doctorId}/appointments`),
+  verifyLoginOtp: (data) =>
+    createClient().post('/api/doctor/verify-login-otp', {
+      username: data.username,
+      email: data.email,
+      otp: Number(data.otp),
+    }),
+  verifyOtp: (data) =>
+    createClient().post('/api/doctor/verify-otp', {
+      email: data.email,
+      username: data.username,
+      otp: Number(data.otp),
+    }),
+  logout: (username) => createClient().post('/api/doctor/logout', { username }),
+  getAll: () => createClient().get('/api/doctor/list'),
+  getSlots: (username) =>
+    createClient().get(`/api/doctor/${encodeURIComponent(username)}/slots`),
+  getAppointments: (doctorId) =>
+    createClient().get(`/api/doctor/${doctorId}/appointments`),
+  confirmAppointment: (doctorId, appointmentId) =>
+    createClient().post(`/api/doctor/${doctorId}/appointments/${appointmentId}/confirm`),
+  completeAppointment: (doctorId, appointmentId) =>
+    createClient().post(`/api/doctor/${doctorId}/appointments/${appointmentId}/complete`),
   rejectAppointment: (doctorId, appointmentId) =>
-    createClient().post(`/doctor/${doctorId}/appointments/${appointmentId}/reject`),
+    createClient().post(`/api/doctor/${doctorId}/appointments/${appointmentId}/reject`),
 };
 
 // ==================== DOCTOR SLOTS APIs ====================
 export const slotApi = {
-  create: (data) => createClient().post('/doctor-slots/create', data),
-  read: (doctorId = null) => createClient().get('/doctor-slots/read', { params: doctorId ? { doctorId } : {} }),
-  update: (data) => createClient().put('/doctor-slots/update', data),
-  delete: (doctorSlotId) => createClient().delete(`/doctor-slots/delete/${doctorSlotId}`),
+  create: (data) => createClient().post('/api/doctor-slots/create', data),
+  read: (doctorId = null) =>
+    createClient().get('/api/doctor-slots/read', {
+      params: doctorId ? { doctorId } : {},
+    }),
+  update: (data) => createClient().put('/api/doctor-slots/update', data),
+  delete: (doctorSlotId) =>
+    createClient().delete(`/api/doctor-slots/delete/${doctorSlotId}`),
 };
 
 // ==================== APPOINTMENT APIs ====================
 export const appointmentApi = {
-  create: (data) => createClient().post('/appointment/create', data),
-  read: (patienId = null) => createClient().get('/appointment/read', { params: patienId ? { patientId: patienId } : {} }),
-  update: (data) => createClient().put('/appointment/update', data),
-  cancel: (id) => createClient().post(`/appointment/cancel/${id}`),
-  delete: (id) => createClient().delete(`/appointment/delete/${id}`),
+  create: (data) => createClient().post('/api/appointment/create', data),
+  read: (patienId = null) =>
+    createClient().get('/api/appointment/read', {
+      params: patienId ? { patientId: patienId } : {},
+    }),
+  update: (data) => createClient().put('/api/appointment/update', data),
+  cancel: (id) => createClient().post(`/api/appointment/cancel/${id}`),
+  delete: (id) => createClient().delete(`/api/appointment/delete/${id}`),
+  publicBook: (data) => createClient().post('/api/appointment/public/book', data),
+  publicLookup: (appointmentId, phone) =>
+    createClient().get('/api/appointment/public/lookup', {
+      params: { appointmentId, phone },
+    }),
+  publicCancel: (appointmentId, phone) =>
+    createClient().post('/api/appointment/public/cancel', { appointmentId, phone }),
+  publicReschedule: (appointmentId, phone, newSlotId) =>
+    createClient().post('/api/appointment/public/reschedule', {
+      appointmentId,
+      phone,
+      newSlotId,
+    }),
 };
 
 // ==================== MEDICAL RECORDS APIs ====================
 export const medicalRecordsApi = {
-  create: (data) => createClient().post('/medical-records/create', data),
+  create: (data) => createClient().post('/api/medical-records/create', data),
   read: (medicalRecordId = null) =>
-    createClient().get('/medical-records/read', { params: medicalRecordId ? { medicalRecordId } : {} }),
-  update: (data) => createClient().put('/medical-records/update', data),
+    createClient().get('/api/medical-records/read', {
+      params: medicalRecordId ? { medicalRecordId } : {},
+    }),
+  update: (data) => createClient().put('/api/medical-records/update', data),
   delete: (medicalRecordId) =>
-    createClient().delete(`/medical-records/delete/${medicalRecordId}`),
+    createClient().delete(`/api/medical-records/delete/${medicalRecordId}`),
+};
+
+// ==================== UNIFIED STAFF AUTH (DOCTOR / ADMIN) ====================
+export const authApi = {
+  login: (data) => createClient().post('/api/auth/login', data),
+  verifyLoginOtp: (data) => createClient().post('/api/auth/verify-login-otp', data),
+};
+
+// ==================== ADMIN APIs ====================
+export const adminApi = {
+  getDoctors: () => createClient().get('/api/admin/doctors'),
+  createDoctor: (data) => createClient().post('/api/admin/doctors', data),
+  updateDoctor: (id, data) => createClient().put(`/api/admin/doctors/${id}`, data),
+  toggleDoctorActive: (id) => createClient().post(`/api/admin/doctors/${id}/toggle-active`),
+  deleteDoctor: (id) => createClient().delete(`/api/admin/doctors/${id}`),
+  getAppointments: () => createClient().get('/api/admin/appointments'),
+  updateAppointmentStatus: (id, status) =>
+    createClient().put(`/api/admin/appointments/${id}/status`, { status }),
+  cancelAppointment: (id) => createClient().post(`/api/admin/appointments/${id}/cancel`),
 };

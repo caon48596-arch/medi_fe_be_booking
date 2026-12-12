@@ -1,1118 +1,862 @@
-import React, { useState, useEffect } from 'react';
-import { doctorApi, slotApi, appointmentApi } from '../services/api';
+import React, { useState, useEffect, useMemo } from 'react';
+import { Check, Lock, Plus, RefreshCw, X } from 'lucide-react';
+import {
+  doctorApi,
+  slotApi,
+  appointmentApi,
+  medicalRecordsApi,
+} from '../services/api';
 
-const HOSPITAL_NAME = 'Bệnh Viện Đa Khoa MediSession';
+const getTodayISO = () => {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
 
-const INTERNAL_DEPARTMENTS = [
-  'Khoa Tim Mạch',
-  'Khoa Nhi & Tiêm Chủng',
-  'Khoa Nội Tiết & Tiểu Đường',
-  'Khoa Thận & Tiết Niệu',
-  'Khoa Ngoại Tổng Quát',
-  'Khoa Thần Kinh',
-  'Khoa Tai Mũi Họng',
-  'Khoa Mắt',
-];
+const formatDateVN = (isoDate) => {
+  if (!isoDate) return '--';
+  const parts = String(isoDate).split('-');
+  if (parts.length !== 3) return isoDate;
+  return `${parts[2]}/${parts[1]}/${parts[0]}`;
+};
 
-export default function DoctorSection({
-  currentUser,
-  currentRole,
-  onLoginSuccess,
-}) {
-  const isDoctorLoggedIn = Boolean(currentUser && currentRole === 'ROLE_DOCTOR');
+const formatTimeShort = (timeStr) => {
+  if (!timeStr) return '--:--';
+  return String(timeStr).slice(0, 5);
+};
 
-  // Sub Tab: 'slots' | 'appointments'
-  const [subTab, setSubTab] = useState('slots');
+const isTerminalOrInactiveStatus = (status) =>
+  status === 'COMPLETED' ||
+  status === 'CANCELLED' ||
+  (status && status.startsWith('REJECT'));
 
-  // Modal Auth State (đồng nhất 100% với UserSection)
-  const [modalAuth, setModalAuth] = useState(false);
-  const [authMode, setAuthMode] = useState('login'); // 'login' | 'register' | 'otp'
+const isPendingStatus = (status) =>
+  status === 'PENDING' || status === 'REASSIGNED_PENDING';
 
-  // Auth Form State
-  const [authForm, setAuthForm] = useState({
-    username: '',
-    fullName: '',
-    email: '',
-    password: '',
-    confirePassword: '',
-    specialty: 'Khoa Tim Mạch',
-    room_number: 'Phòng 201 - Tầng 2',
-    price: 250000,
-    otp: '',
-  });
-
-  // Doctor ID input for API calls
-  const [doctorId, setDoctorId] = useState('');
+export default function DoctorSection({ currentUser, showToast }) {
   const [doctorInfo, setDoctorInfo] = useState(null);
+  const [doctorId, setDoctorId] = useState('');
+  const [selectedDate, setSelectedDate] = useState(getTodayISO);
+  const [patientScope, setPatientScope] = useState('day'); // 'day' | 'all'
 
-  // Slot Generator Form
-  const [slotForm, setSlotForm] = useState({
-    doctorId: '',
-    workdate: new Date().toISOString().split('T')[0],
-    startShift: '08:00',
-    endShift: '12:00',
-    durationMinutes: 30,
-  });
-
-  // Real Database Data lists
   const [slots, setSlots] = useState([]);
-  const [doctorAppointments, setDoctorAppointments] = useState([]);
-
-  // Status & Toast (đồng nhất với UserSection)
+  const [appointments, setAppointments] = useState([]);
+  const [medicalRecords, setMedicalRecords] = useState([]);
   const [loading, setLoading] = useState(false);
-  const [toast, setToast] = useState(null);
+  const [busyAppointmentId, setBusyAppointmentId] = useState(null);
 
-  const showToast = (message, icon = 'check_circle') => {
-    setToast({ message, icon });
-    setTimeout(() => setToast(null), 4000);
-  };
+  // Modal thêm nhanh khung giờ (mặc định mỗi slot cách 1 tiếng = 60 phút)
+  const [showAddSlotModal, setShowAddSlotModal] = useState(false);
+  const [addSlotForm, setAddSlotForm] = useState({
+    workdate: getTodayISO(),
+    startShift: '08:00',
+    endShift: '17:00',
+    durationMinutes: 60,
+  });
+  const [savingSlot, setSavingSlot] = useState(false);
+
+  // Modal lập phiếu khám
+  const [examTarget, setExamTarget] = useState(null);
+  const [examForm, setExamForm] = useState({
+    medical_recordId: null,
+    diagnosis: '',
+    prescription: '',
+    note: '',
+  });
+  const [savingExam, setSavingExam] = useState(false);
 
   useEffect(() => {
-    resolveDoctor();
-  }, [currentUser, currentRole]);
+    if (currentUser) {
+      resolveDoctor();
+    }
+  }, [currentUser]);
 
   useEffect(() => {
     if (doctorId) {
-      loadSlots();
-      loadAppointments();
+      loadAllDoctorData(doctorId);
     }
   }, [doctorId]);
 
-  // Resolve Doctor ID from backend by currentUser username
   const resolveDoctor = async () => {
     try {
       const res = await doctorApi.getAll();
-      if (res.data && res.data.length > 0) {
-        let matched = null;
-        if (currentUser && currentRole === 'ROLE_DOCTOR') {
-          matched = res.data.find(
-            (d) => d.username?.toLowerCase() === currentUser.toLowerCase()
-          );
-        }
-        if (matched) {
-          setDoctorInfo(matched);
-          const idStr = String(matched.doctor_id);
-          setDoctorId(idStr);
-          setSlotForm((prev) => ({ ...prev, doctorId: idStr }));
-        } else if (!isDoctorLoggedIn) {
-          setDoctorInfo(null);
-          setDoctorId('');
-        }
+      const list = Array.isArray(res.data) ? res.data : [];
+      const matched = list.find(
+        (d) => d.username?.toLowerCase() === currentUser?.toLowerCase()
+      );
+      if (matched) {
+        setDoctorInfo(matched);
+        setDoctorId(String(matched.doctor_id));
       } else {
         setDoctorInfo(null);
         setDoctorId('');
       }
-    } catch (e) {
-      console.warn('Lỗi phân giải thông tin bác sĩ:', e);
+    } catch (err) {
+      showToast?.(err.message || 'Không thể tải thông tin bác sĩ.', 'error');
     }
   };
 
-  // ==================== AUTH HANDLERS (ĐỒNG NHẤT 100% VỚI USERSECTION) ====================
-
-  // 1. ĐĂNG KÝ BÁC SĨ NỘI BỘ
-  const handleRegisterSubmit = async (e) => {
-    e.preventDefault();
+  const loadAllDoctorData = async (targetDocId) => {
     setLoading(true);
     try {
-      const res = await doctorApi.register({
-        username: authForm.username,
-        email: authForm.email,
-        password: authForm.password,
-        confirmPassword: authForm.confirePassword,
-        confirePassword: authForm.confirePassword,
-        specialty: authForm.specialty,
-        room_number: authForm.room_number,
-        price: Number(authForm.price) || 250000,
-      });
-
-      showToast(res.message || 'Đăng ký tài khoản bác sĩ thành công! Vui lòng đăng nhập.', 'check_circle');
-      setAuthMode('login');
-      setAuthForm((prev) => ({ ...prev, password: '', confirePassword: '', otp: '' }));
+      const [slotsRes, appsRes, recsRes] = await Promise.all([
+        slotApi.read(Number(targetDocId)),
+        doctorApi.getAppointments(Number(targetDocId)),
+        medicalRecordsApi.read(),
+      ]);
+      setSlots(Array.isArray(slotsRes.data) ? slotsRes.data : []);
+      setAppointments(Array.isArray(appsRes.data) ? appsRes.data : []);
+      setMedicalRecords(Array.isArray(recsRes.data) ? recsRes.data : []);
     } catch (err) {
-      showToast(err.message || 'Lỗi đăng ký bác sĩ', 'error');
+      showToast?.(err.message || 'Không thể tải dữ liệu ca khám.', 'error');
     } finally {
       setLoading(false);
     }
   };
 
-  // 2. ĐĂNG NHẬP BƯỚC 1: Nhập username + password -> nhận mã OTP xác nhận
-  const handleLoginSubmit = async (e) => {
-    e.preventDefault();
-    setLoading(true);
-    try {
-      const res = await doctorApi.login({
-        username: authForm.username,
-        password: authForm.password,
+  const daySlots = useMemo(() => {
+    return slots
+      .filter((s) => (s.workDate || s.date) === selectedDate)
+      .sort((a, b) => String(a.startTime || '').localeCompare(String(b.startTime || '')));
+  }, [slots, selectedDate]);
+
+  const activeAppointments = useMemo(() => {
+    return appointments
+      .filter(
+        (app) =>
+          app.status !== 'CANCELLED' &&
+          !(app.status && app.status.startsWith('REJECT'))
+      )
+      .filter((app) => (patientScope === 'day' ? app.date === selectedDate : true))
+      .sort((a, b) => {
+        const dateCmp = String(a.date || '').localeCompare(String(b.date || ''));
+        if (dateCmp !== 0) return dateCmp;
+        return String(a.startTime || '').localeCompare(String(b.startTime || ''));
       });
+  }, [appointments, patientScope, selectedDate]);
 
-      // Nếu backend yêu cầu xác thực OTP (luồng chuẩn 2FA)
-      if (res.data?.requireOtp) {
-        if (res.data?.otp) {
-          setAuthForm((prev) => ({ ...prev, otp: String(res.data.otp) }));
-        }
-        showToast(
-          res.message || 'Mã OTP xác nhận đăng nhập Bác sĩ đã được gửi tới email! Vui lòng nhập OTP.',
-          'mark_email_read'
-        );
-        setAuthMode('otp');
-        return;
-      }
+  const findActiveAppointmentForSlot = (slot) => {
+    const slotId = slot.DoctorSlot_Id || slot.doctorSlot_Id || slot.id;
+    const slotDate = slot.workDate || slot.date;
+    const slotStart = formatTimeShort(slot.startTime);
 
-      // Đăng nhập thành công ngay nếu không yêu cầu OTP
-      showToast('Đăng nhập Bác sĩ thành công!', 'verified');
-      if (res.data) {
-        onLoginSuccess(res.data.username, 'ROLE_DOCTOR');
-      }
-      setModalAuth(false);
-      resolveDoctor();
-    } catch (err) {
-      showToast(err.message || 'Lỗi đăng nhập', 'error');
-    } finally {
-      setLoading(false);
-    }
+    const activeList = appointments.filter((app) => !isTerminalOrInactiveStatus(app.status));
+    const exactById = activeList.find(
+      (app) => app.doctorSlot_id && Number(app.doctorSlot_id) === Number(slotId)
+    );
+    if (exactById) return exactById;
+
+    return activeList.find(
+      (app) => app.date === slotDate && formatTimeShort(app.startTime) === slotStart
+    );
   };
 
-  // 3. ĐĂNG NHẬP BƯỚC 2: Nhập OTP để hoàn tất ĐĂNG NHẬP
-  const handleOtpSubmit = async (e) => {
-    e.preventDefault();
-    setLoading(true);
-    try {
-      const res = await doctorApi.login({
-        username: authForm.username,
-        otp: Number(authForm.otp),
-      });
+  const countCompletedForSlot = (slot) => {
+    const slotId = slot.DoctorSlot_Id || slot.doctorSlot_Id || slot.id;
+    const slotDate = slot.workDate || slot.date;
+    const slotStart = formatTimeShort(slot.startTime);
 
-      showToast(res.message || 'Xác nhận OTP thành công! Bác sĩ đăng nhập thành công.', 'check_circle');
-      if (res.data) {
-        onLoginSuccess(res.data.username, 'ROLE_DOCTOR');
+    return appointments.filter((app) => {
+      if (app.status !== 'COMPLETED') return false;
+      if (app.doctorSlot_id && Number(app.doctorSlot_id) === Number(slotId)) {
+        return true;
       }
-      setModalAuth(false);
-      resolveDoctor();
-    } catch (err) {
-      showToast(err.message || 'Mã OTP không chính xác hoặc đã hết hạn', 'error');
-    } finally {
-      setLoading(false);
-    }
+      return app.date === slotDate && formatTimeShort(app.startTime) === slotStart;
+    }).length;
   };
 
-  // ==================== SLOTS HANDLERS ====================
+  const findExistingRecord = (app) => {
+    if (!medicalRecords.length) return null;
+    const appPatientId = app.patient_id || app.user?.user_id;
+    const appPatientName = (app.patientName || app.user?.username || '').toLowerCase();
+    const appReason = (app.reason || '').trim().toLowerCase();
+
+    const matches = medicalRecords.filter((rec) => {
+      const pidMatch =
+        appPatientId && rec.patient_id && Number(rec.patient_id) === Number(appPatientId);
+      const pnameMatch =
+        appPatientName &&
+        rec.patientName &&
+        rec.patientName.toLowerCase() === appPatientName;
+      const docMatch =
+        !doctorId ||
+        !rec.doctor_id ||
+        Number(rec.doctor_id) === Number(doctorId);
+      return (pidMatch || pnameMatch) && docMatch;
+    });
+
+    if (matches.length === 0) return null;
+    const exactReason = matches.find(
+      (rec) => appReason && (rec.reason || '').trim().toLowerCase() === appReason
+    );
+    return exactReason || matches[matches.length - 1];
+  };
+
+  const handleOpenAddSlotModal = () => {
+    setAddSlotForm({
+      workdate: selectedDate,
+      startShift: '08:00',
+      endShift: '17:00',
+      durationMinutes: 60,
+    });
+    setShowAddSlotModal(true);
+  };
+
   const handleCreateSlots = async (e) => {
     e.preventDefault();
-    setLoading(true);
+    if (!doctorId) {
+      showToast?.('Không xác định được mã bác sĩ.', 'error');
+      return;
+    }
+    const ensureSeconds = (t) => (t.length === 5 ? `${t}:00` : t);
+    setSavingSlot(true);
     try {
-      const formatTime = (time) => (time.length === 5 ? `${time}:00` : time);
-
       await slotApi.create({
-        doctorId: Number(slotForm.doctorId || doctorId),
-        workdate: slotForm.workdate,
-        startShift: formatTime(slotForm.startShift),
-        endShift: formatTime(slotForm.endShift),
-        durationMinutes: Number(slotForm.durationMinutes),
+        doctorId: Number(doctorId),
+        workdate: addSlotForm.workdate,
+        startShift: ensureSeconds(addSlotForm.startShift),
+        endShift: ensureSeconds(addSlotForm.endShift),
+        durationMinutes: Number(addSlotForm.durationMinutes),
       });
-
-      showToast('Tạo danh sách ca khám thành công và đã lưu vào Database!', 'check_circle');
-      loadSlots();
+      setSelectedDate(addSlotForm.workdate);
+      setShowAddSlotModal(false);
+      await loadAllDoctorData(doctorId);
+      showToast?.('Đã thêm các khung giờ khám mới.');
     } catch (err) {
-      showToast(err.message || 'Lỗi tạo slot khám', 'error');
+      showToast?.(err.message || 'Không thể thêm khung giờ.', 'error');
     } finally {
-      setLoading(false);
+      setSavingSlot(false);
     }
   };
 
-  const loadSlots = async () => {
-    setLoading(true);
-    try {
-      const res = await slotApi.read(doctorId ? Number(doctorId) : null);
-      if (res.data) {
-        setSlots(res.data);
-      }
-    } catch (err) {
-      console.warn('Load slots error:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleDeleteSlot = async (slotId) => {
-    if (!confirm('Bạn có chắc muốn xóa slot khám #' + slotId + '?')) return;
-    setLoading(true);
+  const handleLockSlot = async (slotId) => {
     try {
       await slotApi.delete(slotId);
-      showToast('Đã xóa slot khám #' + slotId + ' khỏi Database', 'delete');
-      loadSlots();
+      await loadAllDoctorData(doctorId);
+      showToast?.('Đã khóa khung giờ bận.');
     } catch (err) {
-      showToast(err.message || 'Lỗi xóa slot', 'error');
-    } finally {
-      setLoading(false);
+      showToast?.(err.message || 'Không thể khóa khung giờ.', 'error');
     }
   };
 
-  // ==================== APPOINTMENTS HANDLERS ====================
-  const loadAppointments = async () => {
-    setLoading(true);
+  const handleConfirmAppointment = async (appointmentId) => {
+    if (!doctorId || !appointmentId) return;
+    setBusyAppointmentId(appointmentId);
     try {
-      const res = await doctorApi.getAppointments(doctorId ? Number(doctorId) : 1);
-      if (res.data) {
-        setDoctorAppointments(res.data);
-      }
+      await doctorApi.confirmAppointment(Number(doctorId), appointmentId);
+      await loadAllDoctorData(doctorId);
+      showToast?.('Đã xác nhận lịch khám với bệnh nhân.');
     } catch (err) {
-      console.warn('Doctor appointments error:', err);
+      showToast?.(err.message || 'Không thể xác nhận lịch khám.', 'error');
     } finally {
-      setLoading(false);
+      setBusyAppointmentId(null);
     }
   };
 
   const handleCompleteAppointment = async (appointmentId) => {
-    setLoading(true);
+    if (!doctorId || !appointmentId) return;
+    setBusyAppointmentId(appointmentId);
     try {
-      await appointmentApi.update({
-        appoinmentId: appointmentId,
-        status: 'COMPLETED',
-      });
-      showToast('Đã hoàn tất ca khám cho bệnh nhân #' + appointmentId, 'check_circle');
-      loadAppointments();
+      await doctorApi.completeAppointment(Number(doctorId), appointmentId);
+      await loadAllDoctorData(doctorId);
+      showToast?.('Đã hoàn thành khám! Slot đã được mở lại để nhận lịch mới.');
     } catch (err) {
-      showToast(err.message || 'Lỗi cập nhật lịch hẹn', 'error');
+      showToast?.(err.message || 'Không thể hoàn thành lịch khám.', 'error');
     } finally {
-      setLoading(false);
+      setBusyAppointmentId(null);
     }
   };
 
-  const handleReject = async (appointmentId) => {
-    if (!confirm('Từ chối và chuyển giao lịch hẹn #' + appointmentId + ' sang bác sĩ khác?')) return;
-    setLoading(true);
+  const handleRejectAppointment = async (appointmentId) => {
+    if (!doctorId || !appointmentId) return;
+    setBusyAppointmentId(appointmentId);
     try {
       await doctorApi.rejectAppointment(Number(doctorId), appointmentId);
-      showToast('Đã từ chối và tự động chuyển giao lịch hẹn #' + appointmentId, 'swap_horiz');
-      loadAppointments();
+      await loadAllDoctorData(doctorId);
+      showToast?.('Đã từ chối / chuyển lịch khám và giải phóng slot.');
     } catch (err) {
-      showToast(err.message || 'Lỗi chuyển giao lịch hẹn', 'error');
+      showToast?.(err.message || 'Không thể từ chối lịch khám.', 'error');
     } finally {
-      setLoading(false);
+      setBusyAppointmentId(null);
     }
   };
 
-  const docName = isDoctorLoggedIn ? (doctorInfo?.username || currentUser) : 'Chưa đăng nhập Bác sĩ';
-  const docSpecialty = doctorInfo?.specialty || (isDoctorLoggedIn ? 'Chuyên khoa' : '--');
-  const docRoom = doctorInfo?.room_number || (isDoctorLoggedIn ? 'Phòng trực ban' : '--');
+  const handleOpenExamModal = (app) => {
+    const existing = findExistingRecord(app);
+    setExamTarget(app);
+    setExamForm({
+      medical_recordId: existing ? existing.medical_id || existing.medical_recordId : null,
+      diagnosis: existing?.diagnosis || '',
+      prescription: existing?.prescription || '',
+      note: existing?.note || '',
+    });
+  };
+
+  const handleSaveExamRecord = async (e) => {
+    e.preventDefault();
+    if (!examTarget) return;
+    if (!examForm.diagnosis.trim() || !examForm.prescription.trim()) {
+      showToast?.('Vui lòng nhập đầy đủ chẩn đoán và đơn thuốc.', 'error');
+      return;
+    }
+
+    setSavingExam(true);
+    try {
+      const patientId = examTarget.patient_id || examTarget.user?.user_id || null;
+      const patientUsername =
+        examTarget.patientName || examTarget.user?.username || 'Bệnh nhân';
+
+      const payload = {
+        patient_id: patientId ? Number(patientId) : null,
+        username: patientUsername,
+        doctorId: doctorId ? Number(doctorId) : null,
+        doctorUsername: doctorInfo?.username || currentUser,
+        reason: examTarget.reason || '',
+        diagnosis: examForm.diagnosis.trim(),
+        treatment: '',
+        prescription: examForm.prescription.trim(),
+        note: examForm.note.trim(),
+      };
+
+      if (examForm.medical_recordId) {
+        await medicalRecordsApi.update({
+          ...payload,
+          medical_recordId: examForm.medical_recordId,
+        });
+      } else {
+        await medicalRecordsApi.create(payload);
+      }
+
+      if (examTarget.status !== 'COMPLETED') {
+        await appointmentApi.update({
+          appoinmentId: examTarget.appoinments_id,
+          status: 'COMPLETED',
+        });
+      }
+
+      setExamTarget(null);
+      await loadAllDoctorData(doctorId);
+      showToast?.('Đã lưu phiếu khám và mở lại slot để nhận lịch tiếp theo.');
+    } catch (err) {
+      showToast?.(err.message || 'Không thể lưu phiếu khám.', 'error');
+    } finally {
+      setSavingExam(false);
+    }
+  };
+
+  const renderAppointmentStatusBadge = (status) => {
+    if (status === 'COMPLETED') {
+      return <span className="badge badge-completed">Đã khám</span>;
+    }
+    if (isPendingStatus(status)) {
+      return <span className="badge badge-empty">Chờ xác nhận</span>;
+    }
+    return <span className="badge badge-confirmed">Đã xác nhận</span>;
+  };
 
   return (
-    <div className="page-container">
-      {/* Toast Notice (Đồng nhất với UserSection) */}
-      {toast && (
-        <div className="toast-notice">
-          <span className="material-symbols-outlined" style={{ color: 'var(--primary-fixed)' }}>
-            {toast.icon}
-          </span>
-          <span>{toast.message}</span>
-        </div>
-      )}
-
-      {/* ==================== DOCTOR IDENTITY BANNER ==================== */}
-      <div className="patient-banner-card">
-        <div className="patient-banner-glow"></div>
-
-        <div className="patient-info-left">
-          <div className="patient-avatar-box" style={{ color: 'var(--secondary)' }}>
-            <span className="material-symbols-outlined" style={{ fontSize: '36px' }}>
-              stethoscope
-            </span>
-            <div className="avatar-verified-badge" style={{ background: isDoctorLoggedIn ? 'var(--secondary)' : 'var(--outline)' }}>
-              {isDoctorLoggedIn ? '✓' : '!'}
-            </div>
-          </div>
-
-          <div className="patient-meta-text">
-            <div className="patient-header-row">
-              <h1 className="patient-title">Cổng Điều Hành Bác Sĩ Nội Bộ • {HOSPITAL_NAME}</h1>
-              <span className={`pill-badge ${isDoctorLoggedIn ? 'pill-secondary' : 'pill-primary'}`}>
-                {isDoctorLoggedIn ? 'BÁC SĨ CHÍNH CHỦ' : 'CHƯA ĐĂNG NHẬP BÁC SĨ'}
-              </span>
-            </div>
-
-            <div className="patient-details-line">
-              <span>
-                Bác sĩ trực:{' '}
-                <strong style={{ color: 'var(--on-surface)' }}>
-                  {isDoctorLoggedIn ? `BS. ${docName}` : 'Chưa đăng nhập'}
-                </strong>
-              </span>
-              <span className="meta-dot">•</span>
-              <span>Chuyên khoa: <strong>{docSpecialty}</strong></span>
-              <span className="meta-dot">•</span>
-              <span>
-                Phòng khám: <span className="mono-tag">{docRoom}</span>
-              </span>
-              <span className="meta-dot">•</span>
-              <span>
-                Mã Bác sĩ: <strong style={{ color: 'var(--primary)' }}>ID #{doctorId || '--'}</strong>
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* Banner Right Actions (Đồng nhất với UserSection) */}
-        <div className="patient-actions-right">
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => {
-              if (doctorId) {
-                loadSlots();
-                loadAppointments();
-                showToast('Đã làm mới dữ liệu ca khám và danh sách lịch hẹn!', 'refresh');
-              } else {
-                setModalAuth(true);
-              }
-            }}
-          >
-            <span className="material-symbols-outlined" style={{ color: 'var(--secondary)' }}>
-              refresh
-            </span>
-            <span>Làm mới dữ liệu</span>
-          </button>
-
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => {
-              if (isDoctorLoggedIn) {
-                showToast(`Tài khoản Bác sĩ ${currentUser} đã đăng nhập chính chủ.`);
-              } else {
-                setModalAuth(true);
-              }
-            }}
-          >
-            <span className="material-symbols-outlined">
-              {isDoctorLoggedIn ? 'verified' : 'account_circle'}
-            </span>
-            <span>{isDoctorLoggedIn ? 'Bác sĩ chính chủ' : 'Đăng nhập / Đăng ký Bác sĩ'}</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Thông báo nếu chưa đăng nhập Bác sĩ */}
-      {!isDoctorLoggedIn && (
-        <div
-          className="card-section"
-          style={{
-            background: 'linear-gradient(135deg, rgba(0, 99, 152, 0.08) 0%, rgba(0, 104, 95, 0.05) 100%)',
-            border: '1px solid rgba(0, 99, 152, 0.2)',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            padding: '18px 24px',
-            marginBottom: '4px',
-            borderRadius: '16px',
-            flexWrap: 'wrap',
-            gap: '14px',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-            <div
-              style={{
-                width: '44px',
-                height: '44px',
-                borderRadius: '12px',
-                background: 'rgba(0, 99, 152, 0.15)',
-                color: 'var(--secondary)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                flexShrink: 0,
-              }}
-            >
-              <span className="material-symbols-outlined" style={{ fontSize: '26px' }}>
-                medical_information
-              </span>
-            </div>
-            <div>
-              <h3 style={{ fontSize: '15px', fontWeight: 700, color: 'var(--on-surface)' }}>
-                Yêu cầu tài khoản Bác sĩ nội bộ {HOSPITAL_NAME}
-              </h3>
-              <p style={{ fontSize: '13px', color: 'var(--on-surface-variant)', marginTop: '2px' }}>
-                Đăng nhập hoặc đăng ký tài khoản Bác sĩ để thiết lập khung giờ khám (slots) và tiếp nhận bệnh nhân.
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => setModalAuth(true)}
-            style={{ height: '42px', padding: '0 20px' }}
-          >
-            <span className="material-symbols-outlined">how_to_reg</span>
-            <span>Đăng nhập / Đăng ký Bác sĩ</span>
-          </button>
-        </div>
-      )}
-
-      {/* ================= TAB SWITCHER CHO BÁC SĨ ================= */}
-      <div
-        className="card-section"
-        style={{
-          padding: '14px 20px',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: '12px',
-        }}
-      >
+    <div className="page-stack">
+      {/* Header */}
+      <div className="page-header">
         <div>
-          <h2 className="section-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span className="material-symbols-outlined" style={{ color: 'var(--secondary)' }}>
-              clinical_notes
-            </span>
-            <span>Không Gian Làm Việc Bác Sĩ Nội Bộ</span>
-          </h2>
-          <p className="section-desc">{HOSPITAL_NAME} - Tự động đồng bộ và điều phối hàng đợi</p>
+          <h1 className="page-title">Trang Slot Bác Sĩ</h1>
+          <p className="page-subtitle">
+            BS. {doctorInfo?.username || currentUser} •{' '}
+            {doctorInfo?.specialty || 'Chuyên khoa'}
+          </p>
         </div>
 
-        <div className="tab-switcher">
-          <button
-            type="button"
-            className={`tab-switcher-btn ${subTab === 'slots' ? 'active' : ''}`}
-            onClick={() => {
-              setSubTab('slots');
-              loadSlots();
-            }}
-          >
-            Quản lý Ca & Slot ({slots.length})
-          </button>
-          <button
-            type="button"
-            className={`tab-switcher-btn ${subTab === 'appointments' ? 'active' : ''}`}
-            onClick={() => {
-              setSubTab('appointments');
-              loadAppointments();
-            }}
-          >
-            Bệnh nhân đặt khám ({doctorAppointments.length})
-          </button>
-        </div>
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm"
+          onClick={() => doctorId && loadAllDoctorData(doctorId)}
+          disabled={loading}
+        >
+          <RefreshCw size={14} />
+          <span>Làm mới</span>
+        </button>
       </div>
 
-      {/* ================= TAB 1: QUẢN LÝ SLOT ================= */}
-      {subTab === 'slots' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-          {/* Form Tạo Slots */}
-          <div className="card-section">
-            <div className="card-section-header">
-              <div className="section-title-wrap">
-                <div className="section-icon-badge" style={{ background: 'rgba(0, 99, 152, 0.1)', color: 'var(--secondary)' }}>
-                  <span className="material-symbols-outlined">add_alarm</span>
+      {/* ==================== KHUNG GIỜ LÀM VIỆC NỐI VỚI LỊCH KHÁM ==================== */}
+      <section className="card">
+        <div className="card-header">
+          <div>
+            <h2 className="card-title">
+              Khung giờ làm việc ({formatDateVN(selectedDate)})
+            </h2>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <input
+              type="date"
+              className="form-control"
+              style={{ width: '165px', height: '36px' }}
+              value={selectedDate}
+              onChange={(e) => setSelectedDate(e.target.value)}
+              aria-label="Chọn ngày làm việc"
+            />
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={handleOpenAddSlotModal}
+              disabled={!doctorId}
+            >
+              <Plus size={15} />
+              <span>Thêm nhanh khung giờ</span>
+            </button>
+          </div>
+        </div>
+
+        {loading && daySlots.length === 0 ? (
+          <div className="empty-box">Đang tải danh sách khung giờ...</div>
+        ) : daySlots.length === 0 ? (
+          <div className="empty-box">
+            Chưa có khung giờ nào trong ngày {formatDateVN(selectedDate)}. Bấm{' '}
+            <strong>Thêm nhanh khung giờ</strong> để mở lịch tiếp nhận bệnh nhân (mỗi ca 1 tiếng).
+          </div>
+        ) : (
+          <div className="doctor-slots-grid">
+            {daySlots.map((slot) => {
+              const id = slot.DoctorSlot_Id || slot.doctorSlot_Id || slot.id;
+              const isBooked = slot.book === true;
+              const isLocked = slot.active === false;
+              const matchedApp = findActiveAppointmentForSlot(slot);
+              const completedCount = countCompletedForSlot(slot);
+              const isPendingApp = matchedApp && isPendingStatus(matchedApp.status);
+              const isBusy = matchedApp && busyAppointmentId === matchedApp.appoinments_id;
+
+              return (
+                <div
+                  key={id}
+                  className={`doctor-slot-card ${
+                    isBooked ? 'is-booked' : isLocked ? 'is-locked' : ''
+                  }`}
+                >
+                  <div className="doctor-slot-top">
+                    <span className="slot-time">
+                      {formatTimeShort(slot.startTime)} - {formatTimeShort(slot.endTime)}
+                    </span>
+                    {isLocked ? (
+                      <span className="badge badge-neutral">Đã khóa</span>
+                    ) : isPendingApp ? (
+                      <span className="badge badge-empty">Chờ xác nhận</span>
+                    ) : isBooked ? (
+                      <span className="badge badge-confirmed">Đã xác nhận</span>
+                    ) : (
+                      <span className="badge badge-completed">Có thể nhận lịch</span>
+                    )}
+                  </div>
+
+                  <div className="doctor-slot-bottom" style={{ flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
+                      {isBooked
+                        ? matchedApp
+                          ? `BN: ${matchedApp.patientName || matchedApp.user?.username || 'Đã đặt'}`
+                          : 'Đã có bệnh nhân đặt'
+                        : completedCount > 0
+                        ? `Đã khám ${completedCount} ca • Sẵn sàng nhận lịch`
+                        : 'Trống • Sẵn sàng nhận lịch'}
+                    </span>
+
+                    {!isBooked && !isLocked && (
+                      <button
+                        type="button"
+                        className="btn btn-danger-outline btn-sm"
+                        onClick={() => handleLockSlot(id)}
+                        title="Khóa slot bận"
+                      >
+                        <Lock size={13} />
+                        <span>Khóa slot</span>
+                      </button>
+                    )}
+
+                    {isBooked && matchedApp && isPendingApp && (
+                      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          disabled={isBusy}
+                          onClick={() => handleConfirmAppointment(matchedApp.appoinments_id)}
+                        >
+                          <Check size={13} />
+                          <span>Xác nhận lịch khám</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-danger-outline btn-sm"
+                          disabled={isBusy}
+                          onClick={() => handleRejectAppointment(matchedApp.appoinments_id)}
+                        >
+                          <span>Từ chối</span>
+                        </button>
+                      </div>
+                    )}
+
+                    {isBooked && matchedApp && !isPendingApp && (
+                      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="btn btn-outline-primary btn-sm"
+                          disabled={isBusy}
+                          onClick={() => handleCompleteAppointment(matchedApp.appoinments_id)}
+                        >
+                          <span>Khám xong</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <div>
-                  <h2 className="section-title">Thiết Lập Khung Giờ Khám Nội Bộ (/doctor-slots/create)</h2>
-                  <p className="section-desc">{HOSPITAL_NAME} - Tự động chia slot theo thời lượng khám và lưu vào Database</p>
-                </div>
-              </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* ==================== DANH SÁCH BỆNH NHÂN THEO CHUYÊN NGÀNH ==================== */}
+      <section className="card">
+        <div className="card-header">
+          <h2 className="card-title">
+            Danh sách bệnh nhân • {doctorInfo?.specialty || 'Chuyên khoa'}
+          </h2>
+
+          <div className="segmented-tabs">
+            <button
+              type="button"
+              className={`segmented-tab ${patientScope === 'day' ? 'active' : ''}`}
+              onClick={() => setPatientScope('day')}
+            >
+              Trong ngày
+            </button>
+            <button
+              type="button"
+              className={`segmented-tab ${patientScope === 'all' ? 'active' : ''}`}
+              onClick={() => setPatientScope('all')}
+            >
+              Tất cả
+            </button>
+          </div>
+        </div>
+
+        {activeAppointments.length === 0 ? (
+          <div className="empty-box">
+            {patientScope === 'day'
+              ? `Chưa có bệnh nhân đặt lịch trong ngày ${formatDateVN(selectedDate)}.`
+              : 'Chưa có bệnh nhân đặt lịch.'}
+          </div>
+        ) : (
+          <div className="table-wrap">
+            <table className="clean-table">
+              <thead>
+                <tr>
+                  <th>Khung giờ</th>
+                  <th>Tên bệnh nhân</th>
+                  <th>Triệu chứng ban đầu</th>
+                  <th>Trạng thái</th>
+                  <th style={{ textAlign: 'right' }}>Thao tác</th>
+                </tr>
+              </thead>
+              <tbody>
+                {activeAppointments.map((app) => {
+                  const isCompleted = app.status === 'COMPLETED';
+                  const isPending = isPendingStatus(app.status);
+                  const isBusy = busyAppointmentId === app.appoinments_id;
+                  const patientDisplay =
+                    app.patientName ||
+                    app.user?.full_name ||
+                    app.user?.username ||
+                    'Bệnh nhân';
+
+                  return (
+                    <tr key={app.appoinments_id}>
+                      <td data-label="Khung giờ" className="code-cell">
+                        {formatTimeShort(app.startTime)} • {formatDateVN(app.date)}
+                      </td>
+                      <td data-label="Tên bệnh nhân">{patientDisplay}</td>
+                      <td data-label="Triệu chứng ban đầu" className="symptom-cell">
+                        {app.reason || 'Không có mô tả'}
+                      </td>
+                      <td data-label="Trạng thái">
+                        {renderAppointmentStatusBadge(app.status)}
+                      </td>
+                      <td className="actions-cell">
+                        {isPending ? (
+                          <>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              disabled={isBusy}
+                              onClick={() => handleConfirmAppointment(app.appoinments_id)}
+                            >
+                              Xác nhận lịch khám
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-danger-outline btn-sm"
+                              disabled={isBusy}
+                              onClick={() => handleRejectAppointment(app.appoinments_id)}
+                            >
+                              Từ chối
+                            </button>
+                          </>
+                        ) : isCompleted ? (
+                          <button
+                            type="button"
+                            className="btn btn-outline-primary btn-sm"
+                            onClick={() => handleOpenExamModal(app)}
+                          >
+                            Xem / Sửa phiếu khám
+                          </button>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              disabled={isBusy}
+                              onClick={() => handleOpenExamModal(app)}
+                            >
+                              Lập phiếu khám
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-outline-primary btn-sm"
+                              disabled={isBusy}
+                              onClick={() => handleCompleteAppointment(app.appoinments_id)}
+                            >
+                              Khám xong
+                            </button>
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* ==================== MODAL THÊM NHANH KHUNG GIỜ ==================== */}
+      {showAddSlotModal && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true">
+          <div className="modal-box" style={{ maxWidth: '460px' }}>
+            <div className="modal-header">
+              <h3 className="modal-title">Thêm khung giờ khám</h3>
+              <button
+                type="button"
+                className="input-icon-btn"
+                style={{ position: 'static' }}
+                onClick={() => setShowAddSlotModal(false)}
+                aria-label="Đóng"
+              >
+                <X size={18} />
+              </button>
             </div>
 
-            <form onSubmit={handleCreateSlots}>
-              <div className="form-grid-3">
-                <div className="form-group">
-                  <label className="form-label">Mã Bác sĩ (Doctor ID):</label>
+            <form onSubmit={handleCreateSlots} className="form-stack">
+              <div className="form-grid-2">
+                <div className="form-field">
+                  <label className="form-label" htmlFor="slotWorkDate">
+                    Ngày làm việc
+                  </label>
                   <input
-                    type="number"
-                    className="form-input"
-                    value={slotForm.doctorId}
-                    onChange={(e) => {
-                      setSlotForm({ ...slotForm, doctorId: e.target.value });
-                      setDoctorId(e.target.value);
-                    }}
-                    required
-                  />
-                </div>
-
-                <div className="form-group">
-                  <label className="form-label">Ngày làm việc:</label>
-                  <input
+                    id="slotWorkDate"
                     type="date"
-                    className="form-input"
-                    value={slotForm.workdate}
-                    onChange={(e) => setSlotForm({ ...slotForm, workdate: e.target.value })}
+                    className="form-control"
+                    value={addSlotForm.workdate}
+                    onChange={(e) =>
+                      setAddSlotForm({ ...addSlotForm, workdate: e.target.value })
+                    }
                     required
                   />
                 </div>
 
-                <div className="form-group">
-                  <label className="form-label">Thời lượng mỗi slot (phút):</label>
+                <div className="form-field">
+                  <label className="form-label" htmlFor="slotDuration">
+                    Khoảng cách mỗi khung giờ
+                  </label>
+                  <select
+                    id="slotDuration"
+                    className="form-control"
+                    value={addSlotForm.durationMinutes}
+                    onChange={(e) =>
+                      setAddSlotForm({
+                        ...addSlotForm,
+                        durationMinutes: Number(e.target.value),
+                      })
+                    }
+                  >
+                    <option value={60}>60 phút (1 tiếng)</option>
+                    <option value={45}>45 phút</option>
+                    <option value={30}>30 phút</option>
+                    <option value={90}>90 phút (1.5 tiếng)</option>
+                    <option value={120}>120 phút (2 tiếng)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="form-grid-2">
+                <div className="form-field">
+                  <label className="form-label" htmlFor="slotStartShift">
+                    Giờ bắt đầu
+                  </label>
                   <input
-                    type="number"
-                    min="10"
-                    step="5"
-                    className="form-input"
-                    value={slotForm.durationMinutes}
-                    onChange={(e) => setSlotForm({ ...slotForm, durationMinutes: e.target.value })}
+                    id="slotStartShift"
+                    type="time"
+                    className="form-control"
+                    value={addSlotForm.startShift}
+                    onChange={(e) =>
+                      setAddSlotForm({ ...addSlotForm, startShift: e.target.value })
+                    }
+                    required
+                  />
+                </div>
+
+                <div className="form-field">
+                  <label className="form-label" htmlFor="slotEndShift">
+                    Giờ kết thúc
+                  </label>
+                  <input
+                    id="slotEndShift"
+                    type="time"
+                    className="form-control"
+                    value={addSlotForm.endShift}
+                    onChange={(e) =>
+                      setAddSlotForm({ ...addSlotForm, endShift: e.target.value })
+                    }
                     required
                   />
                 </div>
               </div>
 
-              <div className="form-grid-3" style={{ alignItems: 'flex-end' }}>
-                <div className="form-group">
-                  <label className="form-label">Giờ bắt đầu ca:</label>
-                  <input
-                    type="time"
-                    className="form-input"
-                    value={slotForm.startShift}
-                    onChange={(e) => setSlotForm({ ...slotForm, startShift: e.target.value })}
-                    required
-                  />
-                </div>
-
-                <div className="form-group">
-                  <label className="form-label">Giờ kết thúc ca:</label>
-                  <input
-                    type="time"
-                    className="form-input"
-                    value={slotForm.endShift}
-                    onChange={(e) => setSlotForm({ ...slotForm, endShift: e.target.value })}
-                    required
-                  />
-                </div>
-
-                <button type="submit" className="btn btn-primary" style={{ height: '48px' }} disabled={loading}>
-                  <span className="material-symbols-outlined">schedule_send</span>
-                  <span>{loading ? 'Đang tạo...' : 'Tạo các Slot khám (Lưu DB)'}</span>
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setShowAddSlotModal(false)}
+                  disabled={savingSlot}
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-primary btn-sm"
+                  disabled={savingSlot}
+                >
+                  {savingSlot ? 'Đang lưu...' : 'Tạo khung giờ'}
                 </button>
               </div>
             </form>
           </div>
-
-          {/* Danh sách Slots */}
-          <div className="card-section">
-            <div className="card-section-header">
-              <div className="section-title-wrap">
-                <div className="section-icon-badge">
-                  <span className="material-symbols-outlined">view_agenda</span>
-                </div>
-                <div>
-                  <h3 className="section-title">Danh Sách Ca Khám Thực Tế Trong Database ({slots.length})</h3>
-                  <p className="section-desc">Theo dõi các slot trống và slot đã được người bệnh đặt tại {HOSPITAL_NAME}</p>
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                <input
-                  type="number"
-                  className="form-input"
-                  style={{ width: '120px', height: '36px' }}
-                  placeholder="Doctor ID"
-                  value={doctorId}
-                  onChange={(e) => setDoctorId(e.target.value)}
-                />
-                <button
-                  type="button"
-                  className="btn btn-sm btn-outline"
-                  onClick={loadSlots}
-                  disabled={loading}
-                >
-                  <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>
-                    refresh
-                  </span>
-                  <span>Tải lại</span>
-                </button>
-              </div>
-            </div>
-
-            {slots.length === 0 ? (
-              <p style={{ color: 'var(--outline)', textAlign: 'center', padding: '30px 0' }}>
-                Chưa có slot khám nào trong Database cho Bác sĩ ID #{doctorId || '--'}. Hãy thiết lập khung giờ ở trên.
-              </p>
-            ) : (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '12px' }}>
-                {slots.map((s) => {
-                  const id = s.DoctorSlot_Id || s.doctorSlot_Id || s.id;
-                  return (
-                    <div
-                      key={id}
-                      style={{
-                        background: 'var(--surface)',
-                        borderRadius: '12px',
-                        padding: '14px 16px',
-                        border: '1px solid var(--surface-container-high)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                      }}
-                    >
-                      <div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          <strong style={{ fontSize: '14px' }}>#{id}</strong>
-                          <span className={`pill-badge ${s.book ? 'pill-tertiary' : 'pill-primary'}`}>
-                            {s.book ? 'Đã được đặt' : 'Còn trống'}
-                          </span>
-                        </div>
-                        <p style={{ fontSize: '13px', fontWeight: 600, color: 'var(--primary)', marginTop: '4px' }}>
-                          {s.startTime ? s.startTime.substring(0, 5) : '08:00'} - {s.endTime ? s.endTime.substring(0, 5) : '08:30'}
-                        </p>
-                        <p style={{ fontSize: '11px', color: 'var(--outline)' }}>
-                          Ngày: {s.workDate || s.date}
-                        </p>
-                      </div>
-
-                      <button
-                        type="button"
-                        className="file-icon-btn delete"
-                        title="Xóa slot khám khỏi Database"
-                        onClick={() => handleDeleteSlot(id)}
-                      >
-                        <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>
-                          delete
-                        </span>
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
         </div>
       )}
 
-      {/* ================= TAB 2: LỊCH HẸN BỆNH NHÂN ================= */}
-      {subTab === 'appointments' && (
-        <div className="card-section">
-          <div className="card-section-header">
-            <div className="section-title-wrap">
-              <div className="section-icon-badge">
-                <span className="material-symbols-outlined">event_available</span>
-              </div>
-              <div>
-                <h3 className="section-title">Danh Sách Bệnh Nhân Đặt Hẹn Trong Database ({doctorAppointments.length})</h3>
-                <p className="section-desc">Bác sĩ tiếp nhận khám, hoàn tất hoặc chuyển giao trong nội bộ {HOSPITAL_NAME}</p>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              className="btn btn-sm btn-outline"
-              onClick={loadAppointments}
-              disabled={loading}
-            >
-              <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>
-                refresh
-              </span>
-              <span>Làm mới</span>
-            </button>
-          </div>
-
-          {doctorAppointments.length === 0 ? (
-            <p style={{ color: 'var(--outline)', textAlign: 'center', padding: '30px 0' }}>
-              Hiện chưa có lịch hẹn nào của bệnh nhân cho Bác sĩ ID #{doctorId || '--'}.
-            </p>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              {doctorAppointments.map((app) => (
-                <div
-                  key={app.appoinments_id}
-                  style={{
-                    background: 'var(--surface)',
-                    borderRadius: '14px',
-                    padding: '16px 20px',
-                    border: '1px solid var(--surface-container-high)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '16px',
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-                    <div
-                      style={{
-                        width: '44px',
-                        height: '44px',
-                        borderRadius: '50%',
-                        background: 'rgba(0, 104, 95, 0.1)',
-                        color: 'var(--primary)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        fontWeight: 700,
-                      }}
-                    >
-                      <span className="material-symbols-outlined">person</span>
-                    </div>
-
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <strong style={{ fontSize: '15px' }}>
-                          {app.patientName || app.user?.username || 'Bệnh nhân'}
-                        </strong>
-                        <span className="mono-tag">#{app.appoinments_id}</span>
-                        <span
-                          className={`pill-badge ${
-                            app.status === 'CONFIRMED'
-                              ? 'pill-primary'
-                              : app.status === 'COMPLETED'
-                              ? 'pill-secondary'
-                              : app.status?.includes('REJECT')
-                              ? 'pill-error'
-                              : 'pill-tertiary'
-                          }`}
-                        >
-                          {app.status}
-                        </span>
-                      </div>
-
-                      <p style={{ fontSize: '13px', color: 'var(--on-surface-variant)', marginTop: '4px' }}>
-                        <strong>Lý do khám:</strong> {app.reason}
-                      </p>
-                      <p style={{ fontSize: '12px', color: 'var(--outline)', marginTop: '2px' }}>
-                        Giờ hẹn: {app.startTime ? app.startTime.substring(0, 5) : '---'} • Ngày {app.date} • Liên hệ: {app.email || app.phone || 'Chính chủ'}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div style={{ display: 'flex', gap: '8px' }}>
-                    {app.status !== 'COMPLETED' && (
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-primary"
-                        onClick={() => handleCompleteAppointment(app.appoinments_id)}
-                      >
-                        <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>
-                          check_circle
-                        </span>
-                        <span>Hoàn tất khám</span>
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-danger-light"
-                      onClick={() => handleReject(app.appoinments_id)}
-                      title="Từ chối và tự động chuyển giao lịch hẹn"
-                    >
-                      <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>
-                        swap_horiz
-                      </span>
-                      <span>Chuyển giao</span>
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* ==================== MODAL: AUTHENTICATION BÁC SĨ (LOGIN VỚI OTP / ĐĂNG KÝ) ==================== */}
-      {modalAuth && (
-        <div className="modal-overlay">
-          <div className="modal-content" style={{ maxWidth: '480px' }}>
+      {/* ==================== MODAL LẬP PHIẾU KHÁM ==================== */}
+      {examTarget && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true">
+          <div className="modal-box">
             <div className="modal-header">
-              <div className="modal-title">
-                <span className="material-symbols-outlined" style={{ color: 'var(--secondary)' }}>
-                  stethoscope
-                </span>
-                <span>Cổng Bác Sĩ • {HOSPITAL_NAME}</span>
-              </div>
+              <h3 className="modal-title">
+                Lập phiếu khám • #MED-{examTarget.appoinments_id}
+              </h3>
               <button
                 type="button"
-                className="icon-btn"
-                onClick={() => {
-                  setModalAuth(false);
-                  setAuthMode('login');
-                }}
+                className="input-icon-btn"
+                style={{ position: 'static' }}
+                onClick={() => setExamTarget(null)}
+                aria-label="Đóng"
               >
-                <span className="material-symbols-outlined">close</span>
+                <X size={18} />
               </button>
             </div>
 
-            {/* Switch tabs (Đồng nhất 100% với UserSection) */}
-            {authMode !== 'otp' ? (
-              <div className="tab-switcher" style={{ width: '100%', marginBottom: '16px' }}>
+            <div
+              className="record-detail-item"
+              style={{ marginBottom: '16px' }}
+            >
+              <div className="record-detail-label">Thông tin tiếp nhận</div>
+              <div className="record-detail-value">
+                <strong>
+                  {examTarget.patientName ||
+                    examTarget.user?.full_name ||
+                    examTarget.user?.username ||
+                    'Bệnh nhân'}
+                </strong>{' '}
+                • {formatTimeShort(examTarget.startTime)} ({formatDateVN(examTarget.date)})
+                <br />
+                Triệu chứng: {examTarget.reason || 'Không ghi chú'}
+              </div>
+            </div>
+
+            <form onSubmit={handleSaveExamRecord} className="form-stack">
+              <div className="form-field">
+                <label className="form-label" htmlFor="examDiagnosis">
+                  Chẩn đoán
+                </label>
+                <input
+                  id="examDiagnosis"
+                  type="text"
+                  className="form-control"
+                  value={examForm.diagnosis}
+                  onChange={(e) =>
+                    setExamForm({ ...examForm, diagnosis: e.target.value })
+                  }
+                  placeholder="Nhập kết luận chẩn đoán..."
+                  required
+                />
+              </div>
+
+              <div className="form-field">
+                <label className="form-label" htmlFor="examPrescription">
+                  Đơn thuốc
+                </label>
+                <textarea
+                  id="examPrescription"
+                  className="form-control"
+                  value={examForm.prescription}
+                  onChange={(e) =>
+                    setExamForm({ ...examForm, prescription: e.target.value })
+                  }
+                  placeholder="Tên thuốc, liều lượng và cách dùng..."
+                  required
+                />
+              </div>
+
+              <div className="form-field">
+                <label className="form-label" htmlFor="examNote">
+                  Lời dặn
+                </label>
+                <textarea
+                  id="examNote"
+                  className="form-control"
+                  value={examForm.note}
+                  onChange={(e) =>
+                    setExamForm({ ...examForm, note: e.target.value })
+                  }
+                  placeholder="Hướng dẫn sinh hoạt, lịch tái khám (nếu có)..."
+                />
+              </div>
+
+              <div className="modal-footer">
                 <button
                   type="button"
-                  style={{ flex: 1 }}
-                  className={`tab-switcher-btn ${authMode === 'login' ? 'active' : ''}`}
-                  onClick={() => setAuthMode('login')}
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setExamTarget(null)}
+                  disabled={savingExam}
                 >
-                  Đăng nhập Bác sĩ
+                  Đóng
                 </button>
                 <button
-                  type="button"
-                  style={{ flex: 1 }}
-                  className={`tab-switcher-btn ${authMode === 'register' ? 'active' : ''}`}
-                  onClick={() => setAuthMode('register')}
+                  type="submit"
+                  className="btn btn-primary btn-sm"
+                  disabled={savingExam}
                 >
-                  Đăng ký Bác sĩ nội bộ
+                  {savingExam ? 'Đang lưu...' : 'Lưu phiếu khám'}
                 </button>
               </div>
-            ) : (
-              <div
-                style={{
-                  background: 'var(--surface-container-low)',
-                  padding: '10px 14px',
-                  borderRadius: '10px',
-                  marginBottom: '16px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <span className="material-symbols-outlined" style={{ color: 'var(--secondary)' }}>security</span>
-                  <span style={{ fontSize: '13px', fontWeight: 600 }}>Bước 2: Nhập OTP xác nhận đăng nhập Bác sĩ</span>
-                </div>
-                <button
-                  type="button"
-                  style={{
-                    background: 'transparent',
-                    border: 'none',
-                    color: 'var(--primary)',
-                    cursor: 'pointer',
-                    fontSize: '12px',
-                    fontWeight: 700,
-                  }}
-                  onClick={() => setAuthMode('login')}
-                >
-                  Đổi tài khoản
-                </button>
-              </div>
-            )}
-
-            {/* BƯỚC 1: FORM ĐĂNG NHẬP BÁC SĨ (Username + Password) */}
-            {authMode === 'login' && (
-              <form onSubmit={handleLoginSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                <div className="form-group">
-                  <label className="form-label">Tên đăng nhập Bác sĩ (Username):</label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    value={authForm.username}
-                    onChange={(e) => setAuthForm({ ...authForm, username: e.target.value })}
-                    placeholder="Ví dụ: bacsi_an"
-                    required
-                  />
-                </div>
-                <div className="form-group">
-                  <label className="form-label">Mật khẩu:</label>
-                  <input
-                    type="password"
-                    className="form-input"
-                    value={authForm.password}
-                    onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
-                    placeholder="••••••••"
-                    required
-                  />
-                </div>
-
-                <div
-                  style={{
-                    padding: '8px 12px',
-                    background: 'var(--surface-container-low)',
-                    borderRadius: '8px',
-                    fontSize: '12px',
-                    color: 'var(--outline)',
-                  }}
-                >
-                  <span
-                    className="material-symbols-outlined"
-                    style={{ fontSize: '15px', verticalAlign: 'middle', marginRight: '4px', color: 'var(--secondary)' }}
-                  >
-                    info
-                  </span>
-                  Sau khi nhập tài khoản và mật khẩu, hệ thống sẽ gửi mã OTP xác nhận tới email của Bác sĩ để hoàn tất đăng nhập.
-                </div>
-
-                <button type="submit" className="btn btn-primary" style={{ height: '46px', marginTop: '6px' }} disabled={loading}>
-                  <span className="material-symbols-outlined">send_to_mobile</span>
-                  <span>{loading ? 'Đang gửi...' : 'Đăng nhập & Gửi mã OTP xác nhận'}</span>
-                </button>
-              </form>
-            )}
-
-            {/* FORM ĐĂNG KÝ BÁC SĨ NỘI BỘ (Không đòi hỏi OTP khi đăng ký) */}
-            {authMode === 'register' && (
-              <form onSubmit={handleRegisterSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                <div className="form-group">
-                  <label className="form-label">Tên tài khoản Bác sĩ (Username) *:</label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    value={authForm.username}
-                    onChange={(e) => setAuthForm({ ...authForm, username: e.target.value })}
-                    placeholder="bacsi_nguyenvanan"
-                    required
-                  />
-                </div>
-
-                <div className="form-group">
-                  <label className="form-label">Chuyên khoa khám nội bộ *:</label>
-                  <div className="select-wrapper">
-                    <select
-                      className="form-select"
-                      value={authForm.specialty}
-                      onChange={(e) => setAuthForm({ ...authForm, specialty: e.target.value })}
-                      required
-                    >
-                      {INTERNAL_DEPARTMENTS.map((dept, idx) => (
-                        <option key={idx} value={dept}>
-                          {dept}
-                        </option>
-                      ))}
-                    </select>
-                    <span className="material-symbols-outlined select-arrow">arrow_drop_down</span>
-                  </div>
-                </div>
-
-                <div className="form-grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-                  <div className="form-group">
-                    <label className="form-label">Phòng khám trực:</label>
-                    <input
-                      type="text"
-                      className="form-input"
-                      value={authForm.room_number}
-                      onChange={(e) => setAuthForm({ ...authForm, room_number: e.target.value })}
-                      placeholder="Phòng 201 - Tầng 2"
-                    />
-                  </div>
-
-                  <div className="form-group">
-                    <label className="form-label">Phí khám (VND):</label>
-                    <input
-                      type="number"
-                      className="form-input"
-                      value={authForm.price}
-                      onChange={(e) => setAuthForm({ ...authForm, price: e.target.value })}
-                      placeholder="250000"
-                    />
-                  </div>
-                </div>
-
-                <div className="form-group">
-                  <label className="form-label">Email cơ quan nhận OTP *:</label>
-                  <input
-                    type="email"
-                    className="form-input"
-                    value={authForm.email}
-                    onChange={(e) => setAuthForm({ ...authForm, email: e.target.value })}
-                    placeholder="doctor.an@hospital.vn"
-                    required
-                  />
-                </div>
-
-                <div className="form-group">
-                  <label className="form-label">Mật khẩu *:</label>
-                  <input
-                    type="password"
-                    className="form-input"
-                    value={authForm.password}
-                    onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
-                    placeholder="••••••••"
-                    required
-                  />
-                </div>
-
-                <div className="form-group">
-                  <label className="form-label">Xác nhận mật khẩu *:</label>
-                  <input
-                    type="password"
-                    className="form-input"
-                    value={authForm.confirePassword}
-                    onChange={(e) => setAuthForm({ ...authForm, confirePassword: e.target.value })}
-                    placeholder="••••••••"
-                    required
-                  />
-                </div>
-
-                <button type="submit" className="btn btn-primary" style={{ height: '46px', marginTop: '6px' }} disabled={loading}>
-                  <span className="material-symbols-outlined">how_to_reg</span>
-                  <span>{loading ? 'Đang tạo...' : 'Hoàn tất đăng ký Bác sĩ nội bộ'}</span>
-                </button>
-              </form>
-            )}
-
-            {/* BƯỚC 2: FORM XÁC NHẬN MÃ OTP ĐĂNG NHẬP BÁC SĨ */}
-            {authMode === 'otp' && (
-              <form onSubmit={handleOtpSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                <div style={{ textAlign: 'center', padding: '10px 0' }}>
-                  <div
-                    style={{
-                      width: '56px',
-                      height: '56px',
-                      borderRadius: '50%',
-                      background: 'rgba(0, 99, 152, 0.1)',
-                      color: 'var(--secondary)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      margin: '0 auto 10px',
-                    }}
-                  >
-                    <span className="material-symbols-outlined" style={{ fontSize: '32px' }}>
-                      lock_person
-                    </span>
-                  </div>
-                  <h3 style={{ fontSize: '16px', fontWeight: 700 }}>Xác Nhận OTP Đăng Nhập Bác Sĩ</h3>
-                  <p style={{ fontSize: '12.5px', color: 'var(--on-surface-variant)', marginTop: '4px' }}>
-                    Bác sĩ: <strong>{authForm.username}</strong>. Hãy nhập mã OTP 6 chữ số vừa nhận để hoàn tất đăng nhập.
-                  </p>
-                </div>
-
-                <div className="form-group">
-                  <label className="form-label" style={{ textAlign: 'center' }}>Mã OTP xác nhận (6 chữ số):</label>
-                  <input
-                    type="number"
-                    className="form-input"
-                    style={{
-                      textAlign: 'center',
-                      fontSize: '22px',
-                      letterSpacing: '6px',
-                      fontWeight: 700,
-                      height: '52px',
-                    }}
-                    value={authForm.otp}
-                    onChange={(e) => setAuthForm({ ...authForm, otp: e.target.value })}
-                    placeholder="123456"
-                    required
-                    autoFocus
-                  />
-                </div>
-
-                <button type="submit" className="btn btn-primary" style={{ height: '48px', marginTop: '4px' }} disabled={loading}>
-                  <span className="material-symbols-outlined">check_circle</span>
-                  <span>{loading ? 'Đang xác thực...' : 'Xác nhận OTP & Đăng nhập Bác sĩ'}</span>
-                </button>
-
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px' }}>
-                  <button
-                    type="button"
-                    style={{
-                      background: 'transparent',
-                      border: 'none',
-                      color: 'var(--outline)',
-                      cursor: 'pointer',
-                      fontSize: '12px',
-                    }}
-                    onClick={() => setAuthMode('login')}
-                  >
-                    ← Quay lại đăng nhập
-                  </button>
-                  <button
-                    type="button"
-                    style={{
-                      background: 'transparent',
-                      border: 'none',
-                      color: 'var(--primary)',
-                      cursor: 'pointer',
-                      fontSize: '12px',
-                      fontWeight: 600,
-                    }}
-                    onClick={handleLoginSubmit}
-                  >
-                    Gửi lại mã OTP
-                  </button>
-                </div>
-              </form>
-            )}
+            </form>
           </div>
         </div>
       )}

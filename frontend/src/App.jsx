@@ -1,115 +1,179 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useRef } from 'react';
+import { AlertCircle, CheckCircle2 } from 'lucide-react';
 import Navbar from './components/Navbar';
+import Footer from './components/Footer';
+import AuthPage from './components/AuthPage';
+import ClinicHomePage from './components/ClinicHomePage';
 import UserSection from './components/UserSection';
 import DoctorSection from './components/DoctorSection';
-import MedicalRecordsSection from './components/MedicalRecordsSection';
+import AdminSection from './components/AdminSection';
 import { userApi, doctorApi } from './services/api';
 
+function getInitialUser() {
+  const savedUser = localStorage.getItem('EMEDICAL_USER');
+  const savedRole = localStorage.getItem('EMEDICAL_ROLE');
+  if (
+    !savedUser ||
+    (savedRole !== 'ROLE_DOCTOR' && savedRole !== 'ROLE_ADMIN')
+  ) {
+    return { user: null, role: null };
+  }
+  return { user: savedUser, role: savedRole };
+}
+
 export default function App() {
-  const [activeTab, setActiveTab] = useState('user'); // 'user' | 'doctor' | 'records'
-  const [currentUser, setCurrentUser] = useState(() => localStorage.getItem('EMEDICAL_USER') || null);
-  const [currentRole, setCurrentRole] = useState(() => localStorage.getItem('EMEDICAL_ROLE') || null);
+  const initial = getInitialUser();
+  const [currentUser, setCurrentUser] = useState(initial.user);
+  const [currentRole, setCurrentRole] = useState(initial.role);
+  const [currentView, setCurrentView] = useState(() => {
+    if (!initial.user) return 'home';
+    return initial.role === 'ROLE_ADMIN' ? 'admin' : 'doctor';
+  });
+  const [authResetSignal, setAuthResetSignal] = useState(0);
 
-  // Countdown timer for session hold (09:38)
-  const [secondsLeft, setSecondsLeft] = useState(578); // 9m 38s
+  const [toast, setToast] = useState(null);
+  const toastTimerRef = useRef(null);
 
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
-    return () => clearInterval(interval);
-  }, []);
+  const showToast = (message, type = 'success') => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
+    setToast({ message, type });
+    toastTimerRef.current = setTimeout(() => {
+      setToast(null);
+    }, 3500);
+  };
 
-  const formatTimer = (totalSeconds) => {
-    const mins = Math.floor(totalSeconds / 60);
-    const secs = totalSeconds % 60;
-    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+  const handleNavigate = (nextView) => {
+    if (nextView === 'auth') {
+      setCurrentView('auth');
+      setAuthResetSignal((prev) => prev + 1);
+      return;
+    }
+    if (nextView === 'home') {
+      if (currentRole === 'ROLE_ADMIN') {
+        setCurrentView('admin');
+      } else if (currentRole === 'ROLE_DOCTOR') {
+        setCurrentView('doctor');
+      } else {
+        setCurrentView('home');
+      }
+      return;
+    }
+    if (nextView === 'patient-booking' || nextView === 'patient-lookup') {
+      setCurrentView(nextView);
+      return;
+    }
+    if (nextView === 'doctor' && currentRole !== 'ROLE_DOCTOR') {
+      setCurrentView('auth');
+      setAuthResetSignal((prev) => prev + 1);
+      return;
+    }
+    if (nextView === 'admin' && currentRole !== 'ROLE_ADMIN') {
+      setCurrentView('auth');
+      setAuthResetSignal((prev) => prev + 1);
+      return;
+    }
+    setCurrentView(nextView);
   };
 
   const handleLoginSuccess = (username, role) => {
+    const normalizedRole = role === 'ROLE_ADMIN' ? 'ROLE_ADMIN' : 'ROLE_DOCTOR';
     setCurrentUser(username);
-    setCurrentRole(role);
+    setCurrentRole(normalizedRole);
     localStorage.setItem('EMEDICAL_USER', username);
-    localStorage.setItem('EMEDICAL_ROLE', role);
+    localStorage.setItem('EMEDICAL_ROLE', normalizedRole);
+
+    setCurrentView(normalizedRole === 'ROLE_ADMIN' ? 'admin' : 'doctor');
   };
 
   const handleLogout = async () => {
     try {
       if (currentRole === 'ROLE_DOCTOR') {
         await doctorApi.logout(currentUser);
-      } else {
+      } else if (currentUser) {
         await userApi.logout(currentUser);
       }
-    } catch (e) {
-      console.warn('Logout server error (ignored for client logout):', e);
+    } catch {
+      // Ignore network/server logout error on client cleanup
     } finally {
       setCurrentUser(null);
       setCurrentRole(null);
       localStorage.removeItem('EMEDICAL_USER');
       localStorage.removeItem('EMEDICAL_ROLE');
+      setCurrentView('home');
+      setAuthResetSignal((prev) => prev + 1);
+      showToast('Đã đăng xuất khỏi hệ thống.');
     }
   };
 
+  const isHomeAuthView = currentView === 'auth';
+
   return (
-    <div className="medisession-app">
-      {/* Fixed Topbar & Left Sidebar */}
+    <div className="app-shell">
       <Navbar
-        activeTab={activeTab}
-        setActiveTab={setActiveTab}
+        currentView={currentView}
+        onNavigate={handleNavigate}
         currentUser={currentUser}
         currentRole={currentRole}
         onLogout={handleLogout}
       />
 
-      {/* Main Content Area */}
-      <div className="main-wrapper">
-        {/* Session Top Alert Timer (Brand System Spec) */}
-        <div className="session-timer-bar">
-          <div className="session-timer-left">
-            <span
-              className="material-symbols-outlined"
-              style={{ color: 'var(--tertiary)', fontSize: '20px' }}
-            >
-              timer
-            </span>
-            <div>
-              <span className="timer-tag">Phiên đăng ký trực tuyến: </span>
-              <span>Hệ thống đang giữ chỗ tạm thời trong </span>
-              <strong className="timer-countdown">{formatTimer(secondsLeft)}</strong>
-              <span> phút.</span>
-            </div>
-          </div>
-          <div className="session-sync-right">
-            <span className="sync-dot"></span>
-            <span>Đồng bộ thời gian thực với phòng tiếp nhận</span>
-          </div>
-        </div>
-
-        {/* Tab 1: Cổng Bệnh nhân (Exact design as screen.png) */}
-        {activeTab === 'user' && (
-          <UserSection
-            currentUser={currentUser}
-            currentRole={currentRole}
+      <main
+        className={`main-content ${isHomeAuthView ? 'main-content--home-auth' : ''}`}
+      >
+        {isHomeAuthView && (
+          <AuthPage
             onLoginSuccess={handleLoginSuccess}
+            onBack={() => handleNavigate('patient-booking')}
+            showToast={showToast}
+            resetSignal={authResetSignal}
           />
         )}
 
-        {/* Tab 2: Cổng Bác sĩ (Doctor Portal) */}
-        {activeTab === 'doctor' && (
+        {currentView === 'home' && (
+          <ClinicHomePage
+            onBookNow={() => handleNavigate('patient-booking')}
+            onLookup={() => handleNavigate('patient-lookup')}
+          />
+        )}
+
+        {(currentView === 'patient-booking' ||
+          currentView === 'patient-lookup') && (
+          <UserSection
+            activeView={currentView}
+            setActiveView={setCurrentView}
+            showToast={showToast}
+          />
+        )}
+
+        {currentView === 'doctor' && currentRole === 'ROLE_DOCTOR' && (
           <DoctorSection
             currentUser={currentUser}
-            currentRole={currentRole}
-            onLoginSuccess={handleLoginSuccess}
+            showToast={showToast}
           />
         )}
 
-        {/* Tab 3: Cổng Hồ sơ bệnh án & Lịch khám */}
-        {activeTab === 'records' && (
-          <MedicalRecordsSection
+        {currentView === 'admin' && currentRole === 'ROLE_ADMIN' && (
+          <AdminSection
             currentUser={currentUser}
+            showToast={showToast}
           />
         )}
-      </div>
+      </main>
+
+      <Footer />
+
+      {toast && (
+        <div className="toast" role="status" aria-live="polite">
+          {toast.type === 'error' ? (
+            <AlertCircle size={18} color="#FCA5A5" style={{ flexShrink: 0 }} />
+          ) : (
+            <CheckCircle2 size={18} color="#7DD3FC" style={{ flexShrink: 0 }} />
+          )}
+          <span>{toast.message}</span>
+        </div>
+      )}
     </div>
   );
 }
