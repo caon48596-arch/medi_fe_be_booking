@@ -4,10 +4,18 @@ import java.util.List;
 import java.util.Optional;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import com.emedical.booking.entity.Medical_records;
 
 @Repository
 public interface Medical_recordsRepository extends JpaRepository<Medical_records, Long> {
+
+    @Query("SELECT m FROM Medical_records m WHERE m.doctor_id = :doctorId")
+    List<Medical_records> findByDoctorId(@Param("doctorId") Long doctorId);
+
+    @Query("SELECT m FROM Medical_records m WHERE m.patient_id = :patientId")
+    List<Medical_records> findByPatientId(@Param("patientId") Long patientId);
 }

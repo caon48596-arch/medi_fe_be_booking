@@ -3,6 +3,7 @@ package com.emedical.booking.entity;
 import java.io.Serializable;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.List;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 
@@ -13,7 +14,7 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
-import jakarta.persistence.OneToOne;
+import jakarta.persistence.OneToMany;
 import jakarta.persistence.Table;
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -33,8 +34,8 @@ public class DoctorSlot implements Serializable {
     private Long DoctorSlot_Id;
 
     @JsonIgnore
-    @OneToOne(mappedBy = "doctorSlot")
-    private Appoinment appoinment;
+    @OneToMany(mappedBy = "doctorSlot")
+    private List<Appoinment> appoinments;
 
     @ManyToOne
     @JoinColumn(name = "doctor_id")

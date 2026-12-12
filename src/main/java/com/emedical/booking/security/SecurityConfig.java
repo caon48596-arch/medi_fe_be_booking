@@ -1,8 +1,13 @@
 package com.emedical.booking.security;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.List;
 
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
+import org.springframework.http.MediaType;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
@@ -21,6 +26,9 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 @Configuration
 @EnableWebSecurity
 public class SecurityConfig {
+
+    @Value("${CORS_ALLOWED_ORIGINS:*}")
+    private String corsAllowedOrigins;
 
     @Bean
     public AuthenticationManager authenticationManager(
@@ -45,50 +53,72 @@ public class SecurityConfig {
                 // Tắt CSRF để React frontend gọi REST API thông suốt
                 .csrf(csrf -> csrf.disable())
 
-                // 1. Phân quyền truy cập API
+                // 1. Phân quyền truy cập API (Hỗ trợ cả đường dẫn trực tiếp /* và qua Reverse Proxy /api/*)
                 .authorizeHttpRequests(auth -> auth
-                        // Cho phép truy cập tĩnh và các API công khai
+                        // Cho phép truy cập tĩnh, auth/OTP và API xem bác sĩ/slot công khai
                         .requestMatchers(
                                 "/",
                                 "/index.html",
                                 "/favicon.ico",
+                                "/error",
+                                "/health",
+                                "/api/health",
                                 "/assets/**",
                                 "/static/**",
                                 "/auth/**",
-                                "/user/register",
-                                "/user/verify-otp",
-                                "/user/verify-login-otp",
-                                "/user/login",
-                                "/user/logout",
-                                "/user/profile",
-                                "/user/get",
-                                "/user/booking",
-                                "/user/all",
-                                "/doctor/register",
-                                "/doctor/verify-otp",
-                                "/doctor/verify-login-otp",
-                                "/doctor/login",
-                                "/doctor/logout",
-                                "/doctor/list",
-                                "/doctor/all",
-                                "/doctor/*/slots",
-                                "/doctor-slots/**",
-                                "/appointment/**",
-                                "/medical-records/**")
+                                "/api/auth/**",
+                                "/user/register", "/api/user/register",
+                                "/user/verify-otp", "/api/user/verify-otp",
+                                "/user/verify-login-otp", "/api/user/verify-login-otp",
+                                "/user/login", "/api/user/login",
+                                "/user/logout", "/api/user/logout",
+                                "/doctor/register", "/api/doctor/register",
+                                "/doctor/verify-otp", "/api/doctor/verify-otp",
+                                "/doctor/verify-login-otp", "/api/doctor/verify-login-otp",
+                                "/doctor/login", "/api/doctor/login",
+                                "/doctor/logout", "/api/doctor/logout",
+                                "/doctor/logout/*", "/api/doctor/logout/*",
+                                "/doctor/list", "/api/doctor/list",
+                                "/doctor/all", "/api/doctor/all",
+                                "/doctor/*/slots", "/api/doctor/*/slots",
+                                "/doctor-slots/read", "/api/doctor-slots/read",
+                                "/appointment/public/**", "/api/appointment/public/**")
                         .permitAll()
 
-                        .requestMatchers("/admin/**").hasRole("ADMIN")
-                        .requestMatchers("/doctor/**").hasAnyRole("DOCTOR", "ADMIN")
-                        .requestMatchers("/user/**").hasAnyRole("USER", "DOCTOR", "ADMIN")
+                        .requestMatchers("/admin/**", "/api/admin/**").hasRole("ADMIN")
+                        .requestMatchers("/user/all", "/api/user/all", "/user/deleteUser/**", "/api/user/deleteUser/**").hasRole("ADMIN")
+                        .requestMatchers("/doctor-slots/**", "/api/doctor-slots/**").hasAnyRole("DOCTOR", "ADMIN")
+                        .requestMatchers("/doctor/**", "/api/doctor/**").hasAnyRole("DOCTOR", "ADMIN")
+                        .requestMatchers("/user/**", "/api/user/**").hasAnyRole("USER", "DOCTOR", "ADMIN")
+                        .requestMatchers("/appointment/**", "/api/appointment/**").authenticated()
+                        .requestMatchers("/medical-records/**", "/api/medical-records/**").authenticated()
 
                         .anyRequest().authenticated())
 
-                // 2. Sử dụng session phía server
+                // 2. Sử dụng session phía server & tắt RequestCache để tránh tạo rác Redis Session trên EC2
+                .requestCache(cache -> cache.disable())
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED)
                         .sessionFixation(fixation -> fixation.changeSessionId()))
 
-                // 3. Tắt HTTP Basic và form login mặc định
+                // 3. Trả về JSON chuẩn ResponseDTO cho lỗi 401 / 403 thay vì trang lỗi rỗng
+                .exceptionHandling(ex -> ex
+                        .authenticationEntryPoint((request, response, authException) -> {
+                            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                            response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+                            response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+                            response.getWriter().write(
+                                    "{\"success\":false,\"message\":\"Vui lòng đăng nhập để tiếp tục\",\"data\":null}");
+                        })
+                        .accessDeniedHandler((request, response, accessDeniedException) -> {
+                            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                            response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+                            response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+                            response.getWriter().write(
+                                    "{\"success\":false,\"message\":\"Bạn không có quyền truy cập tài nguyên này\",\"data\":null}");
+                        }))
+
+                // 4. Tắt HTTP Basic và form login mặc định
                 .httpBasic(basic -> basic.disable())
                 .formLogin(form -> form.disable());
 
@@ -98,10 +128,16 @@ public class SecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration configuration = new CorsConfiguration();
-        configuration.setAllowedOriginPatterns(List.of("*"));
+        List<String> origins = Arrays.stream(corsAllowedOrigins.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .toList();
+        configuration.setAllowedOriginPatterns(origins.isEmpty() ? List.of("*") : origins);
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"));
         configuration.setAllowedHeaders(List.of("*"));
+        configuration.setExposedHeaders(List.of("Set-Cookie"));
         configuration.setAllowCredentials(true);
+        configuration.setMaxAge(3600L);
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", configuration);
         return source;

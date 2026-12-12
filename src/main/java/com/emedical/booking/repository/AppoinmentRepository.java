@@ -1,5 +1,6 @@
 package com.emedical.booking.repository;
 
+import java.time.LocalDate;
 import java.util.List;
 
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -24,5 +25,14 @@ public interface AppoinmentRepository extends JpaRepository<Appoinment, Long> {
 
     @Query("SELECT a FROM Appoinment a WHERE a.doctor.doctor_id = :doctorId AND a.status = :status")
     List<Appoinment> findByDoctor_IdAndStatus(@Param("doctorId") Long doctorId, @Param("status") String status);
+
+    @Query("SELECT a FROM Appoinment a WHERE a.doctorSlot.DoctorSlot_Id = :slotId")
+    List<Appoinment> findByDoctorSlotId(@Param("slotId") Long slotId);
+
+    @Query("SELECT a FROM Appoinment a WHERE a.reminderSent = false AND a.email IS NOT NULL AND a.email <> '' AND a.status IN :statuses AND a.date BETWEEN :startDate AND :endDate")
+    List<Appoinment> findAppointmentsForReminder(
+            @Param("statuses") List<String> statuses,
+            @Param("startDate") LocalDate startDate,
+            @Param("endDate") LocalDate endDate);
 
 }

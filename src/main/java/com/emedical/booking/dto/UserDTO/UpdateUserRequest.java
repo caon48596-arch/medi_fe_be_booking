@@ -14,7 +14,7 @@ public class UpdateUserRequest {
     private String password;
     private String email;
     private String phoneNumber;
-    private Integer phone;
+    private String phone;
     private String address;
 
 }

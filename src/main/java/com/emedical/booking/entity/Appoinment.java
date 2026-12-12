@@ -43,7 +43,7 @@ public class Appoinment implements Serializable {
     @JoinColumn(name = "Doctor_id")
     private Doctor doctor;
 
-    @OneToOne
+    @ManyToOne
     @JoinColumn(name = "DoctorSlots_id")
     private DoctorSlot doctorSlot;
 
@@ -62,10 +62,11 @@ public class Appoinment implements Serializable {
     private String doctorUsername;
     private LocalDate date;
     private String email;
-    private Integer phone;
+    private String phone;
     private String created_at;
     private String reason;
     private String status;
     private LocalTime startTime;
     private boolean active;
+    private boolean reminderSent;
 }

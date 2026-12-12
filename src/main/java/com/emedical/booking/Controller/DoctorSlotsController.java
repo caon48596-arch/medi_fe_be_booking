@@ -20,7 +20,7 @@ import com.emedical.booking.service.DoctorSlotsService;
 import lombok.RequiredArgsConstructor;
 
 @RestController
-@RequestMapping("/doctor-slots")
+@RequestMapping({"/doctor-slots", "/api/doctor-slots"})
 @RequiredArgsConstructor
 public class DoctorSlotsController {
 

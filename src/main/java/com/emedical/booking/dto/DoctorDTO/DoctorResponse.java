@@ -14,8 +14,8 @@ public class DoctorResponse {
     private Long id;
     private String username;
     private String password;
-    private String email;;
-    private Integer phone;
+    private String email;
+    private String phone;
     private String status;
     private String specilty;
     private LocalDateTime date;

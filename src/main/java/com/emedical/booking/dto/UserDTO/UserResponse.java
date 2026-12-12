@@ -16,7 +16,7 @@ public class UserResponse {
     private String email;
     private String password;
     private String address;
-    private Integer phone;
+    private String phone;
     private String status;
     private String specilty;
     private LocalDate date;

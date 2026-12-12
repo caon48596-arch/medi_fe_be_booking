@@ -67,6 +67,12 @@
             <artifactId>spring-boot-starter-mail</artifactId>
         </dependency>
 
+        <!-- Caffeine In-Memory Cache (fallback cho OTP khi Redis không khả dụng) -->
+        <dependency>
+            <groupId>com.github.ben-manes.caffeine</groupId>
+            <artifactId>caffeine</artifactId>
+        </dependency>
+
         <!-- Thư viện Redis và Session Redis -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

@@ -10,6 +10,8 @@ import lombok.NoArgsConstructor;
 public class Medical_recordReponse {
 
     private Long medical_recordId;
+    private Long appoinmentId;
+    private Long appointmentId;
     private String reason;
     private String diagnosis;
     private String treatment;
@@ -19,5 +21,9 @@ public class Medical_recordReponse {
     private String username;
     private Long doctorId;
     private String doctorUsername;
+
+    public Long getEffectiveAppointmentId() {
+        return appoinmentId != null ? appoinmentId : appointmentId;
+    }
 
 }

@@ -1,10 +1,12 @@
 package com.emedical.booking.repository;
 
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.List;
 import java.util.Optional;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -25,11 +27,20 @@ public interface DoctorSlotRepository extends JpaRepository<DoctorSlot, Long> {
 
     boolean existsByUsername(String username);
 
-    @Query("SELECT ds FROM DoctorSlot ds WHERE ds.doctor.doctor_id != :doctorId AND ds.doctor.specialty = :specialty AND (ds.date = :date OR ds.workDate = :date) AND ds.book = :isBooked")
+    @Query("SELECT ds FROM DoctorSlot ds WHERE ds.doctor.doctor_id != :doctorId AND ds.doctor.specialty = :specialty AND (ds.date = :date OR ds.workDate = :date) AND ds.book = :isBooked AND ds.active = true")
     List<DoctorSlot> findByDoctor_IdNotAndDoctor_SpecialtyAndDateAndIsBooked(
             @Param("doctorId") Long doctorId,
             @Param("specialty") String specialty,
             @Param("date") LocalDate date,
             @Param("isBooked") boolean isBooked);
+
+    @Query("SELECT ds FROM DoctorSlot ds WHERE (ds.date = :date OR ds.workDate = :date) AND ds.startTime = :startTime AND ds.active = true AND ds.book = false ORDER BY ds.DoctorSlot_Id ASC")
+    List<DoctorSlot> findAvailableSlotsByDateAndStartTime(
+            @Param("date") LocalDate date,
+            @Param("startTime") LocalTime startTime);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("UPDATE DoctorSlot ds SET ds.book = true, ds.active = true WHERE ds.DoctorSlot_Id = :slotId AND ds.book = false AND ds.active = true")
+    int occupySlotAtomically(@Param("slotId") Long slotId);
 
 }

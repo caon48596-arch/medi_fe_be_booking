@@ -85,8 +85,12 @@ public class DoctorService {
     }
 
     public Doctor validateCredentialsAndCreateOtp(LoginRequest loginRequest) {
+        return validateCredentialsAndCreateOtp(loginRequest, null);
+    }
+
+    public Doctor validateCredentialsAndCreateOtp(LoginRequest loginRequest, String clientIp) {
         Doctor doctor = authenticateCredentials(loginRequest);
-        otpService.issueLoginOtp(OtpService.DOCTOR_SCOPE, doctor.getUsername(), doctor.getEmail(), "Bác sĩ");
+        otpService.issueLoginOtp(OtpService.DOCTOR_SCOPE, doctor.getUsername(), doctor.getEmail(), "Bác sĩ", clientIp);
         return doctor;
     }
 
@@ -138,6 +142,11 @@ public class DoctorService {
         }
     }
 
+    public Doctor getByUsername(String username) {
+        return doctorRepository.findByUsername(username)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy tài khoản bác sĩ: " + username));
+    }
+
     public List<Doctor> getAllDoctors() {
         log.info("Đang lấy danh sách toàn bộ bác sĩ nội bộ bệnh viện");
         return doctorRepository.findAll();
@@ -172,11 +181,11 @@ public class DoctorService {
             throw new RuntimeException("Tên đăng nhập không được để trống");
         }
 
-        String username = loginRequest.getUsername().trim();
-        log.info("Đang kiểm tra thông tin đăng nhập cho bác sĩ: {}", username);
+        String identifier = loginRequest.getUsername().trim();
+        log.info("Đang kiểm tra thông tin đăng nhập cho bác sĩ: {}", identifier);
 
-        Doctor doctor = doctorRepository.findByUsername(username)
-                .orElseThrow(() -> new RuntimeException("Không tìm thấy tài khoản bác sĩ: " + username));
+        Doctor doctor = findByUsernameOrEmail(identifier)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy tài khoản bác sĩ: " + identifier));
 
         if (!passwordEncoder.matches(loginRequest.getPassword(), doctor.getPassword())) {
             throw new RuntimeException("Mật khẩu không chính xác");
@@ -187,6 +196,57 @@ public class DoctorService {
         }
 
         return doctor;
+    }
+
+    public boolean existsByUsernameOrEmail(String identifier) {
+        if (identifier == null || identifier.isBlank()) {
+            return false;
+        }
+        return findByUsernameOrEmail(identifier.trim()).isPresent();
+    }
+
+    public Doctor updateDoctor(Long doctorId, RegisterDoctorRequest request, Boolean active) {
+        Doctor doctor = doctorRepository.findById(doctorId)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy bác sĩ ID: " + doctorId));
+
+        if (request != null) {
+            if (request.getEmail() != null && !request.getEmail().isBlank()) {
+                doctor.setEmail(request.getEmail().trim());
+            }
+            if (request.getSpecialty() != null && !request.getSpecialty().isBlank()) {
+                doctor.setSpecialty(request.getSpecialty().trim());
+            }
+            if (request.getRoom_number() != null) {
+                doctor.setRoom_number(request.getRoom_number().trim());
+            }
+            if (request.getPrice() != null) {
+                doctor.setPrice(request.getPrice());
+            }
+            if (request.getPassword() != null && !request.getPassword().isBlank()) {
+                doctor.setPassword(passwordEncoder.encode(request.getPassword()));
+            }
+        }
+        if (active != null) {
+            doctor.setActive(active);
+        }
+        return doctorRepository.save(doctor);
+    }
+
+    public Doctor toggleDoctorActive(Long doctorId) {
+        Doctor doctor = doctorRepository.findById(doctorId)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy bác sĩ ID: " + doctorId));
+        doctor.setActive(!doctor.isActive());
+        return doctorRepository.save(doctor);
+    }
+
+    public void deleteDoctor(Long doctorId) {
+        Doctor doctor = doctorRepository.findById(doctorId)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy bác sĩ ID: " + doctorId));
+        List<Appoinment> apps = appoinmentService.getAppointmentsByDoctor(doctorId);
+        if (!apps.isEmpty()) {
+            throw new RuntimeException("Bác sĩ đã có lịch hẹn trong hệ thống. Vui lòng khóa tài khoản thay vì xóa.");
+        }
+        doctorRepository.delete(doctor);
     }
 
     private Optional<Doctor> findByUsernameOrEmail(String identifier) {

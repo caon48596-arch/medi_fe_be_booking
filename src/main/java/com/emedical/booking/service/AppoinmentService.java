@@ -2,9 +2,15 @@ package com.emedical.booking.service;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.ZoneId;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 
 import com.emedical.booking.dto.AppoinmentDTO.AppoinmentRequestDTO;
@@ -28,10 +34,31 @@ import lombok.extern.slf4j.Slf4j;
 @RequiredArgsConstructor
 public class AppoinmentService {
 
+    public static final ZoneId CLINIC_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+
+    private static final Map<AppointmentStatus, Set<AppointmentStatus>> ALLOWED_TRANSITIONS = Map.of(
+            AppointmentStatus.PENDING, EnumSet.of(
+                    AppointmentStatus.CONFIRMED,
+                    AppointmentStatus.CANCELLED,
+                    AppointmentStatus.REJECTED_NO_DOCTOR_AVAILABLE,
+                    AppointmentStatus.REASSIGNED_PENDING),
+            AppointmentStatus.REASSIGNED_PENDING, EnumSet.of(
+                    AppointmentStatus.CONFIRMED,
+                    AppointmentStatus.CANCELLED,
+                    AppointmentStatus.REJECTED_NO_DOCTOR_AVAILABLE,
+                    AppointmentStatus.REASSIGNED_PENDING),
+            AppointmentStatus.CONFIRMED, EnumSet.of(
+                    AppointmentStatus.COMPLETED,
+                    AppointmentStatus.CANCELLED),
+            AppointmentStatus.COMPLETED, EnumSet.noneOf(AppointmentStatus.class),
+            AppointmentStatus.CANCELLED, EnumSet.noneOf(AppointmentStatus.class),
+            AppointmentStatus.REJECTED_NO_DOCTOR_AVAILABLE, EnumSet.noneOf(AppointmentStatus.class));
+
     private final AppoinmentRepository appoinmentRepository;
     private final UserRepository userRepository;
     private final DoctorRepository doctorRepository;
     private final DoctorSlotsService doctorSlotsService;
+    private final EmailService emailService;
 
     public Appoinment createAppointment(AppoinmentRequestDTO appoinmentRequestDTO) {
         log.info("Creating appointment for patient ID: {}", appoinmentRequestDTO.getPatienId());
@@ -39,6 +66,8 @@ public class AppoinmentService {
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy thông tin bệnh nhân"));
 
         DoctorSlot doctorSlot = doctorSlotsService.occupySlot(appoinmentRequestDTO.getSlotId());
+        LocalDate slotDate = resolveSlotDate(doctorSlot);
+        validateNotInPast(slotDate, doctorSlot.getStartTime());
         Doctor doctor = doctorSlot.getDoctor();
 
         Appoinment appoinment = Appoinment.builder()
@@ -50,10 +79,10 @@ public class AppoinmentService {
                 .doctorUsername(doctor != null ? doctor.getUsername() : null)
                 .email(user.getEmail())
                 .phone(user.getPhone())
-                .date(resolveSlotDate(doctorSlot))
+                .date(slotDate)
                 .startTime(doctorSlot.getStartTime())
                 .reason(appoinmentRequestDTO.getReason())
-                .status(AppointmentStatus.CONFIRMED.name())
+                .status(AppointmentStatus.PENDING.name())
                 .active(true)
                 .build();
 
@@ -68,17 +97,30 @@ public class AppoinmentService {
             user = userRepository.findByUsername(bookingRequest.getUsername().trim()).orElse(null);
         }
 
-        DoctorSlot doctorSlot = null;
+        LocalTime requestedStartTime = parseStartTime(bookingRequest.getStartTime());
+        LocalDate requestedDate = bookingRequest.getDate();
+        if (requestedDate != null) {
+            validateNotInPast(requestedDate, requestedStartTime);
+        }
+
+        DoctorSlot doctorSlot;
         if (bookingRequest.getSlotId() != null) {
             doctorSlot = doctorSlotsService.occupySlot(bookingRequest.getSlotId());
+        } else if (requestedDate != null && requestedStartTime != null) {
+            doctorSlot = doctorSlotsService
+                    .findAndOccupyMatchingSlot(bookingRequest.getSpecialty(), requestedDate, requestedStartTime)
+                    .orElseThrow(() -> new RuntimeException("Không còn khung giờ khám trống phù hợp"));
+        } else {
+            throw new RuntimeException("Vui lòng chọn khung giờ khám (slotId hoặc ngày và giờ bắt đầu)");
         }
 
         Doctor doctor = resolveDoctorForBooking(bookingRequest, doctorSlot);
         LocalTime startTime = resolveStartTime(bookingRequest, doctorSlot);
         LocalDate date = resolveBookingDate(bookingRequest, doctorSlot);
+        validateNotInPast(date, startTime);
         String patientName = resolvePatientName(bookingRequest, user);
         String email = resolveEmail(bookingRequest, user);
-        Integer phone = resolvePhone(bookingRequest, user);
+        String phone = resolvePhone(bookingRequest, user);
 
         Appoinment appoinment = Appoinment.builder()
                 .user(user)
@@ -92,11 +134,116 @@ public class AppoinmentService {
                 .date(date)
                 .startTime(startTime)
                 .reason(bookingRequest.getReason())
-                .status(AppointmentStatus.CONFIRMED.name())
+                .status(AppointmentStatus.PENDING.name())
                 .active(true)
                 .build();
 
         return appoinmentRepository.save(appoinment);
+    }
+
+    public Appoinment bookGuestAppointment(BookingRequest bookingRequest) {
+        if (bookingRequest == null) {
+            throw new RuntimeException("Thông tin đặt lịch không hợp lệ");
+        }
+        if (bookingRequest.getPatientName() == null || bookingRequest.getPatientName().isBlank()) {
+            throw new RuntimeException("Vui lòng nhập họ và tên bệnh nhân");
+        }
+        String normalizedPhone = normalizePhone(bookingRequest.getPhone());
+        if (normalizedPhone == null || normalizedPhone.length() < 8) {
+            throw new RuntimeException("Vui lòng nhập số điện thoại hợp lệ (tối thiểu 8 chữ số)");
+        }
+        bookingRequest.setUsername(null);
+        bookingRequest.setPatientName(bookingRequest.getPatientName().trim());
+        bookingRequest.setPhone(normalizedPhone);
+        Appoinment saved = bookAppointment(bookingRequest);
+        if (saved.getEmail() != null && !saved.getEmail().isBlank()) {
+            emailService.sendAppointmentConfirmationAsync(
+                    saved.getAppoinments_id(),
+                    saved.getEmail(),
+                    saved.getPatientName(),
+                    saved.getDoctorUsername(),
+                    saved.getDate(),
+                    saved.getStartTime(),
+                    false);
+        }
+        return saved;
+    }
+
+    public Appoinment lookupGuestAppointment(Long appointmentId, String phone) {
+        if (appointmentId == null) {
+            throw new RuntimeException("Vui lòng nhập mã lịch hẹn");
+        }
+        String normalizedPhone = normalizePhone(phone);
+        if (normalizedPhone == null || normalizedPhone.isBlank()) {
+            throw new RuntimeException("Vui lòng nhập số điện thoại");
+        }
+        Appoinment appointment = appoinmentRepository.findById(appointmentId)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy lịch hẹn khớp với số điện thoại và mã lịch hẹn"));
+        String storedPhone = normalizePhone(appointment.getPhone());
+        if (storedPhone == null || !storedPhone.equals(normalizedPhone)) {
+            throw new RuntimeException("Không tìm thấy lịch hẹn khớp với số điện thoại và mã lịch hẹn");
+        }
+        return appointment;
+    }
+
+    public Appoinment cancelGuestAppointment(Long appointmentId, String phone) {
+        Appoinment appointment = lookupGuestAppointment(appointmentId, phone);
+        return cancelAppointment(appointment.getAppoinments_id());
+    }
+
+    public Appoinment rescheduleGuestAppointment(Long appointmentId, String phone, Long newSlotId) {
+        if (newSlotId == null) {
+            throw new RuntimeException("Vui lòng chọn khung giờ khám mới");
+        }
+        Appoinment appointment = lookupGuestAppointment(appointmentId, phone);
+        AppointmentStatus currentStatus = parseStatus(appointment.getStatus());
+        if (currentStatus != AppointmentStatus.PENDING
+                && currentStatus != AppointmentStatus.REASSIGNED_PENDING
+                && currentStatus != AppointmentStatus.CONFIRMED) {
+            throw new RuntimeException("Lịch hẹn hiện tại không thể đổi giờ khám");
+        }
+
+        if (appointment.getDoctorSlot_id() != null && appointment.getDoctorSlot_id().equals(newSlotId)) {
+            throw new RuntimeException("Khung giờ mới trùng với khung giờ hiện tại");
+        }
+
+        DoctorSlot newSlot = doctorSlotsService.occupySlot(newSlotId);
+        LocalDate newSlotDate = resolveSlotDate(newSlot);
+        validateNotInPast(newSlotDate, newSlot.getStartTime());
+
+        doctorSlotsService.releaseSlot(appointment.getDoctorSlot());
+
+        appointment.setDoctorSlot(newSlot);
+        appointment.setDoctorSlot_id(newSlot.getDoctorSlot_Id());
+        if (newSlot.getDoctor() != null) {
+            appointment.setDoctor(newSlot.getDoctor());
+            appointment.setDoctor_id(newSlot.getDoctor().getDoctor_id());
+            appointment.setDoctorUsername(newSlot.getDoctor().getUsername());
+        }
+        appointment.setDate(newSlotDate);
+        appointment.setStartTime(newSlot.getStartTime());
+        appointment.setReminderSent(false);
+
+        Appoinment saved = appoinmentRepository.save(appointment);
+        if (saved.getEmail() != null && !saved.getEmail().isBlank()) {
+            emailService.sendAppointmentConfirmationAsync(
+                    saved.getAppoinments_id(),
+                    saved.getEmail(),
+                    saved.getPatientName(),
+                    saved.getDoctorUsername(),
+                    saved.getDate(),
+                    saved.getStartTime(),
+                    true);
+        }
+        return saved;
+    }
+
+    private String normalizePhone(String rawPhone) {
+        if (rawPhone == null || rawPhone.isBlank()) {
+            return null;
+        }
+        String digits = rawPhone.replaceAll("[^0-9]", "");
+        return digits.isEmpty() ? null : digits;
     }
 
     public List<Appoinment> readAppointments(Long patientId) {
@@ -149,6 +296,47 @@ public class AppoinmentService {
         return list;
     }
 
+    public Appoinment confirmAppointment(Long doctorId, Long appointmentId) {
+        log.info("Bác sĩ ID {} xác nhận lịch hẹn ID: {}", doctorId, appointmentId);
+        if (doctorId != null && !doctorRepository.existsById(doctorId)) {
+            throw new RuntimeException("Không tìm thấy thông tin bác sĩ ID: " + doctorId);
+        }
+        Appoinment appointment = appoinmentRepository.findById(appointmentId)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy lịch hẹn ID: " + appointmentId));
+
+        if (doctorId != null && appointment.getDoctor() != null
+                && !doctorId.equals(appointment.getDoctor().getDoctor_id())) {
+            throw new RuntimeException("Lịch hẹn này không thuộc bác sĩ hiện tại");
+        }
+
+        AppointmentStatus currentStatus = parseStatus(appointment.getStatus());
+        validateStatusTransition(currentStatus, AppointmentStatus.CONFIRMED);
+
+        if (appointment.getDoctorSlot() != null) {
+            doctorSlotsService.occupySpecificSlot(appointment.getDoctorSlot());
+        }
+        appointment.setStatus(AppointmentStatus.CONFIRMED.name());
+        return appoinmentRepository.save(appointment);
+    }
+
+    public Appoinment completeAppointment(Long doctorId, Long appointmentId) {
+        log.info("Bác sĩ ID {} hoàn thành khám lịch hẹn ID: {}", doctorId, appointmentId);
+        Appoinment appointment = appoinmentRepository.findById(appointmentId)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy lịch hẹn ID: " + appointmentId));
+
+        if (doctorId != null && appointment.getDoctor() != null
+                && !doctorId.equals(appointment.getDoctor().getDoctor_id())) {
+            throw new RuntimeException("Lịch hẹn này không thuộc bác sĩ hiện tại");
+        }
+
+        AppointmentStatus currentStatus = parseStatus(appointment.getStatus());
+        validateStatusTransition(currentStatus, AppointmentStatus.COMPLETED);
+
+        appointment.setStatus(AppointmentStatus.COMPLETED.name());
+        doctorSlotsService.releaseSlot(appointment.getDoctorSlot());
+        return appoinmentRepository.save(appointment);
+    }
+
     public Appoinment updateAppoinment(AppoinmentRequestDTO appoinmentRequestDTO) {
         log.info("Updating appointment ID: {}", appoinmentRequestDTO.getAppoinmentId());
         if (appoinmentRequestDTO.getAppoinmentId() == null) {
@@ -162,27 +350,45 @@ public class AppoinmentService {
             existingAppointment.setReason(appoinmentRequestDTO.getReason());
         }
         if (appoinmentRequestDTO.getStatus() != null) {
-            existingAppointment.setStatus(appoinmentRequestDTO.getStatus());
+            AppointmentStatus currentStatus = parseStatus(existingAppointment.getStatus());
+            AppointmentStatus targetStatus = parseStatus(appoinmentRequestDTO.getStatus());
+            validateStatusTransition(currentStatus, targetStatus);
+            existingAppointment.setStatus(targetStatus.name());
+            if (targetStatus == AppointmentStatus.COMPLETED || targetStatus == AppointmentStatus.CANCELLED) {
+                doctorSlotsService.releaseSlot(existingAppointment.getDoctorSlot());
+            } else if (targetStatus == AppointmentStatus.CONFIRMED && existingAppointment.getDoctorSlot() != null) {
+                doctorSlotsService.occupySpecificSlot(existingAppointment.getDoctorSlot());
+            }
         }
         if (appoinmentRequestDTO.getWorkDate() != null) {
+            LocalTime targetTime = appoinmentRequestDTO.getStartTime() != null
+                    ? appoinmentRequestDTO.getStartTime()
+                    : (appoinmentRequestDTO.getStarTime() != null
+                            ? appoinmentRequestDTO.getStarTime()
+                            : existingAppointment.getStartTime());
+            validateNotInPast(appoinmentRequestDTO.getWorkDate(), targetTime);
             existingAppointment.setDate(appoinmentRequestDTO.getWorkDate());
         }
         if (appoinmentRequestDTO.getStartTime() != null) {
+            validateNotInPast(existingAppointment.getDate(), appoinmentRequestDTO.getStartTime());
             existingAppointment.setStartTime(appoinmentRequestDTO.getStartTime());
         } else if (appoinmentRequestDTO.getStarTime() != null) {
+            validateNotInPast(existingAppointment.getDate(), appoinmentRequestDTO.getStarTime());
             existingAppointment.setStartTime(appoinmentRequestDTO.getStarTime());
         }
 
         if (appoinmentRequestDTO.getSlotId() != null
                 && !appoinmentRequestDTO.getSlotId().equals(existingAppointment.getDoctorSlot_id())) {
             DoctorSlot newSlot = doctorSlotsService.occupySlot(appoinmentRequestDTO.getSlotId());
+            LocalDate newSlotDate = resolveSlotDate(newSlot);
+            validateNotInPast(newSlotDate, newSlot.getStartTime());
             doctorSlotsService.releaseSlot(existingAppointment.getDoctorSlot());
 
             existingAppointment.setDoctorSlot(newSlot);
             existingAppointment.setDoctor(newSlot.getDoctor());
             existingAppointment.setDoctorUsername(
                     newSlot.getDoctor() != null ? newSlot.getDoctor().getUsername() : existingAppointment.getDoctorUsername());
-            existingAppointment.setDate(resolveSlotDate(newSlot));
+            existingAppointment.setDate(newSlotDate);
             existingAppointment.setStartTime(newSlot.getStartTime());
         }
 
@@ -193,6 +399,9 @@ public class AppoinmentService {
         log.info("Cancelling appointment ID: {}", appointmentId);
         Appoinment appointment = appoinmentRepository.findById(appointmentId)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy lịch hẹn ID: " + appointmentId));
+
+        AppointmentStatus currentStatus = parseStatus(appointment.getStatus());
+        validateStatusTransition(currentStatus, AppointmentStatus.CANCELLED);
 
         appointment.setStatus(AppointmentStatus.CANCELLED.name());
         doctorSlotsService.releaseSlot(appointment.getDoctorSlot());
@@ -218,6 +427,13 @@ public class AppoinmentService {
 
         Appoinment appointment = appoinmentRepository.findById(appointmentId)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy lịch hẹn ID: " + appointmentId));
+
+        if (appointment.getDoctor() == null || !doctorId.equals(appointment.getDoctor().getDoctor_id())) {
+            throw new AccessDeniedException("Lịch hẹn này không thuộc bác sĩ hiện tại");
+        }
+
+        AppointmentStatus currentStatus = parseStatus(appointment.getStatus());
+        validateStatusTransition(currentStatus, AppointmentStatus.REASSIGNED_PENDING);
 
         List<DoctorSlot> replacementSlots = doctorSlotsService.findAvailableReplacementSlots(
                 doctorId,
@@ -272,21 +488,25 @@ public class AppoinmentService {
         if (slot != null && slot.getStartTime() != null) {
             return slot.getStartTime();
         }
-        if (request.getStartTime() != null && !request.getStartTime().isBlank()) {
-            try {
-                String st = request.getStartTime();
-                if (st.contains(" - ")) {
-                    st = st.split(" - ")[0].trim();
-                }
-                if (st.length() == 5) {
-                    st += ":00";
-                }
-                return LocalTime.parse(st);
-            } catch (Exception ignored) {
-                return null;
-            }
+        return parseStartTime(request.getStartTime());
+    }
+
+    private LocalTime parseStartTime(String rawStartTime) {
+        if (rawStartTime == null || rawStartTime.isBlank()) {
+            return null;
         }
-        return null;
+        try {
+            String st = rawStartTime.trim();
+            if (st.contains(" - ")) {
+                st = st.split(" - ")[0].trim();
+            }
+            if (st.length() == 5) {
+                st += ":00";
+            }
+            return LocalTime.parse(st);
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     private LocalDate resolveBookingDate(BookingRequest request, DoctorSlot slot) {
@@ -299,7 +519,63 @@ public class AppoinmentService {
                 return slotDate;
             }
         }
-        return LocalDate.now();
+        return LocalDate.now(CLINIC_ZONE);
+    }
+
+    public void verifyAppointmentAccess(Long appointmentId, Authentication authentication) {
+        if (authentication == null || !authentication.isAuthenticated()) {
+            throw new AccessDeniedException("Vui lòng đăng nhập để tiếp tục");
+        }
+        boolean isAdmin = authentication.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+        if (isAdmin) {
+            return;
+        }
+        Appoinment appointment = appoinmentRepository.findById(appointmentId)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy lịch hẹn ID: " + appointmentId));
+
+        String currentUsername = authentication.getName();
+        boolean isOwner = appointment.getUser() != null
+                && currentUsername.equalsIgnoreCase(appointment.getUser().getUsername());
+        boolean isAssignedDoctor = appointment.getDoctor() != null
+                && currentUsername.equalsIgnoreCase(appointment.getDoctor().getUsername());
+
+        if (!isOwner && !isAssignedDoctor) {
+            throw new AccessDeniedException("Bạn không có quyền truy cập hoặc thao tác trên lịch hẹn này");
+        }
+    }
+
+    private void validateNotInPast(LocalDate date, LocalTime startTime) {
+        if (date == null) {
+            throw new RuntimeException("Ngày khám không được để trống");
+        }
+        LocalDate today = LocalDate.now(CLINIC_ZONE);
+        LocalTime now = LocalTime.now(CLINIC_ZONE);
+        if (date.isBefore(today)) {
+            throw new RuntimeException("Không thể đặt lịch hoặc chọn ngày trong quá khứ");
+        }
+        if (date.isEqual(today) && startTime != null && startTime.isBefore(now)) {
+            throw new RuntimeException("Không thể đặt lịch vào khung giờ đã qua trong ngày");
+        }
+    }
+
+    private AppointmentStatus parseStatus(String rawStatus) {
+        if (rawStatus == null || rawStatus.isBlank()) {
+            throw new RuntimeException("Trạng thái lịch hẹn không hợp lệ");
+        }
+        try {
+            return AppointmentStatus.valueOf(rawStatus.trim().toUpperCase());
+        } catch (IllegalArgumentException ex) {
+            throw new RuntimeException("Trạng thái lịch hẹn không hợp lệ: " + rawStatus);
+        }
+    }
+
+    private void validateStatusTransition(AppointmentStatus current, AppointmentStatus next) {
+        Set<AppointmentStatus> allowed = ALLOWED_TRANSITIONS.getOrDefault(current, EnumSet.noneOf(AppointmentStatus.class));
+        if (!allowed.contains(next)) {
+            throw new RuntimeException(
+                    "Không thể chuyển trạng thái lịch hẹn từ " + current.name() + " sang " + next.name());
+        }
     }
 
     private LocalDate resolveSlotDate(DoctorSlot slot) {
@@ -323,12 +599,11 @@ public class AppoinmentService {
         return user != null ? user.getEmail() : null;
     }
 
-    private Integer resolvePhone(BookingRequest request, User user) {
+    private String resolvePhone(BookingRequest request, User user) {
         if (request.getPhone() != null && !request.getPhone().isBlank()) {
-            try {
-                return Integer.parseInt(request.getPhone().replaceAll("[^0-9]", ""));
-            } catch (Exception ignored) {
-                return user != null ? user.getPhone() : null;
+            String digits = request.getPhone().replaceAll("[^0-9]", "");
+            if (!digits.isEmpty()) {
+                return digits;
             }
         }
         return user != null ? user.getPhone() : null;

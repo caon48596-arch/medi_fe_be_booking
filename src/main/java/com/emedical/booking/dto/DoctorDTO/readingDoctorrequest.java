@@ -13,7 +13,7 @@ public class readingDoctorrequest {
     private String username;
     private String password;
     private String email;
-    private Integer phone;
+    private String phone;
     private String status;
     private String specilty;
     private LocalDateTime date;

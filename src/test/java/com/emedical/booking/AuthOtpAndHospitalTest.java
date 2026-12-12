@@ -3,6 +3,7 @@ package com.emedical.booking;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -11,16 +12,22 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 
 import com.emedical.booking.dto.DoctorDTO.RegisterDoctorRequest;
+import com.emedical.booking.dto.DoctorSlotDTO.GenerateSlotsDTO;
 import com.emedical.booking.dto.UserDTO.BookingRequest;
 import com.emedical.booking.dto.UserDTO.LoginRequest;
+import com.emedical.booking.dto.UserDTO.OtpData;
 import com.emedical.booking.dto.UserDTO.RegisterRequest;
 import com.emedical.booking.entity.Appoinment;
 import com.emedical.booking.entity.Doctor;
+import com.emedical.booking.entity.DoctorSlot;
 import com.emedical.booking.entity.User;
 import com.emedical.booking.repository.AppoinmentRepository;
 import com.emedical.booking.repository.DoctorRepository;
+import com.emedical.booking.repository.DoctorSlotRepository;
 import com.emedical.booking.repository.UserRepository;
+import com.emedical.booking.service.AppoinmentService;
 import com.emedical.booking.service.DoctorService;
+import com.emedical.booking.service.DoctorSlotsService;
 import com.emedical.booking.service.UserService;
 
 @SpringBootTest
@@ -41,9 +48,19 @@ public class AuthOtpAndHospitalTest {
     @Autowired
     private AppoinmentRepository appoinmentRepository;
 
+    @Autowired
+    private DoctorSlotRepository doctorSlotRepository;
+
+    @Autowired
+    private DoctorSlotsService doctorSlotsService;
+
+    @Autowired
+    private AppoinmentService appoinmentService;
+
     @BeforeEach
     void setUp() {
         appoinmentRepository.deleteAll();
+        doctorSlotRepository.deleteAll();
         userRepository.deleteAll();
         doctorRepository.deleteAll();
     }
@@ -76,15 +93,36 @@ public class AuthOtpAndHospitalTest {
         assertNotNull(otp, "Hệ thống phải sinh mã OTP đăng nhập");
         assertTrue(otp >= 100000 && otp <= 999999, "Mã OTP phải có 6 chữ số");
 
-        // 3. Đăng nhập Bước 2: Thử nhập sai OTP -> Báo lỗi
+        // 3. Đăng nhập Bước 2: Thử nhập sai OTP >= MAX_ATTEMPTS lần -> Bị khóa/xóa OTP
+        int wrongOtp = 999999 == otp ? 111111 : 999999;
+        for (int i = 0; i < OtpData.MAX_ATTEMPTS; i++) {
+            assertThrows(RuntimeException.class, () -> {
+                userService.verifyLoginOtp("patient_nguyen", wrongOtp);
+            }, "Nhập sai OTP phải ném ra lỗi");
+        }
+        assertNull(userService.getLoginOtp("patient_nguyen"), "OTP phải bị xóa sau khi nhập sai quá số lần");
         assertThrows(RuntimeException.class, () -> {
-            userService.verifyLoginOtp("patient_nguyen", 999999 == otp ? 111111 : 999999);
-        }, "Nhập sai OTP phải ném ra lỗi");
+            userService.verifyLoginOtp("patient_nguyen", otp);
+        }, "OTP đã bị khóa không thể dùng lại kể cả nhập đúng");
 
-        // 4. Đăng nhập Bước 2: Nhập đúng OTP -> Xác thực đăng nhập thành công
-        User loggedInUser = userService.verifyLoginOtp("patient_nguyen", otp);
+        // Cấp lại OTP mới và đăng nhập thành công
+        userService.validateCredentialsAndCreateOtp(loginStep1);
+        Integer freshOtp = userService.getLoginOtp("patient_nguyen");
+        assertNotNull(freshOtp);
+        User loggedInUser = userService.verifyLoginOtp("patient_nguyen", freshOtp);
         assertNotNull(loggedInUser);
         assertEquals("patient_nguyen", loggedInUser.getUsername());
+
+        // 5. Đăng nhập bằng Email cũng sinh và xác thực OTP ổn định
+        LoginRequest emailLogin = new LoginRequest();
+        emailLogin.setUsername("patient_nguyen@test.com");
+        emailLogin.setPassword("password123");
+        User userByEmail = userService.validateCredentialsAndCreateOtp(emailLogin);
+        assertEquals("patient_nguyen", userByEmail.getUsername());
+        Integer emailOtp = userService.getLoginOtp("patient_nguyen@test.com");
+        assertNotNull(emailOtp);
+        User verifiedByEmail = userService.verifyLoginOtp("patient_nguyen@test.com", emailOtp);
+        assertEquals("patient_nguyen", verifiedByEmail.getUsername());
     }
 
     @Test
@@ -120,6 +158,17 @@ public class AuthOtpAndHospitalTest {
         Doctor loggedInDoc = doctorService.verifyLoginOtp("bacsi_timmach", docOtp);
         assertNotNull(loggedInDoc);
         assertEquals("bacsi_timmach", loggedInDoc.getUsername());
+
+        // 4. Bác sĩ đăng nhập bằng Email và cấp lại OTP liên tục không bị giới hạn
+        LoginRequest docEmailLogin = new LoginRequest();
+        docEmailLogin.setUsername("bs_timmach@hospital.vn");
+        docEmailLogin.setPassword("doctorPass123");
+        doctorService.validateCredentialsAndCreateOtp(docEmailLogin);
+        doctorService.validateCredentialsAndCreateOtp(docEmailLogin);
+        Integer latestDocOtp = doctorService.getLoginOtp("bs_timmach@hospital.vn");
+        assertNotNull(latestDocOtp);
+        Doctor docVerifiedByEmail = doctorService.verifyLoginOtp("bs_timmach@hospital.vn", latestDocOtp);
+        assertEquals("bacsi_timmach", docVerifiedByEmail.getUsername());
     }
 
     @Test
@@ -142,19 +191,116 @@ public class AuthOtpAndHospitalTest {
         userReq.setFullName("Lê Thị Bông");
         User user = userService.register(userReq);
 
+        // Tạo slot khám cho bác sĩ vào ngày mai
+        LocalDate tomorrow = LocalDate.now(AppoinmentService.CLINIC_ZONE).plusDays(1);
+        GenerateSlotsDTO slotDto = new GenerateSlotsDTO();
+        slotDto.setDoctorId(doc.getDoctor_id());
+        slotDto.setWorkdate(tomorrow);
+        slotDto.setStartShift(LocalTime.of(9, 0));
+        slotDto.setEndShift(LocalTime.of(10, 0));
+        doctorSlotsService.createDoctorSlots(slotDto);
+
         // Đặt lịch khám nội bộ tại Bệnh viện MediSession
         BookingRequest bookingReq = new BookingRequest();
         bookingReq.setUsername("me_be_bong");
         bookingReq.setDoctorId(doc.getDoctor_id());
         bookingReq.setSpecialty("Khoa Nhi & Tiêm Chủng");
-        bookingReq.setDate(LocalDate.now());
+        bookingReq.setDate(tomorrow);
         bookingReq.setStartTime("09:00:00");
         bookingReq.setReason("Bé bị sốt nhẹ và cần tiêm mũi nhắc lại");
 
         Appoinment appointment = userService.booking(bookingReq);
         assertNotNull(appointment.getAppoinments_id());
-        assertEquals("CONFIRMED", appointment.getStatus());
+        assertEquals("PENDING", appointment.getStatus());
         assertEquals("bacsi_nhi", appointment.getDoctor().getUsername());
         assertEquals("me_be_bong", appointment.getUser().getUsername());
+    }
+
+    @Test
+    void testHourlyDefaultSlotsAndSlotLifecycleAfterCompletion() {
+        RegisterDoctorRequest docRequest = new RegisterDoctorRequest();
+        docRequest.setUsername("bacsi_hourly");
+        docRequest.setPassword("pass123");
+        docRequest.setConfirmPassword("pass123");
+        docRequest.setEmail("bs_hourly@hospital.vn");
+        docRequest.setSpecialty("Khoa Nội Tổng Quát");
+        Doctor doc = doctorService.register(docRequest);
+
+        RegisterRequest userReq = new RegisterRequest();
+        userReq.setUsername("patient_hourly");
+        userReq.setPassword("pass123");
+        userReq.setConfirmPassword("pass123");
+        userReq.setEmail("patient_hourly@example.com");
+        userReq.setFullName("Trần Thị Giờ");
+        userService.register(userReq);
+
+        // Không truyền durationMinutes -> mặc định tạo slot cách 1 tiếng (60 phút), không trùng lặp
+        LocalDate tomorrow = LocalDate.now().plusDays(1);
+        GenerateSlotsDTO dto = new GenerateSlotsDTO();
+        dto.setDoctorId(doc.getDoctor_id());
+        dto.setWorkdate(tomorrow);
+        dto.setStartShift(LocalTime.of(8, 0));
+        dto.setEndShift(LocalTime.of(10, 0));
+
+        List<DoctorSlot> created = doctorSlotsService.createDoctorSlots(dto);
+        assertEquals(2, created.size());
+        assertEquals(LocalTime.of(8, 0), created.get(0).getStartTime());
+        assertEquals(LocalTime.of(9, 0), created.get(0).getEndTime());
+
+        // Gọi tạo lại cùng ca -> không nhân đôi slot
+        List<DoctorSlot> duplicateCall = doctorSlotsService.createDoctorSlots(dto);
+        assertEquals(0, duplicateCall.size());
+
+        // Bệnh nhân đặt theo chuyên khoa, ngày, giờ (không chọn bác sĩ) -> PENDING
+        BookingRequest bookingReq = new BookingRequest();
+        bookingReq.setUsername("patient_hourly");
+        bookingReq.setSpecialty("Khoa Nội Tổng Quát");
+        bookingReq.setDate(tomorrow);
+        bookingReq.setStartTime("08:00");
+        bookingReq.setReason("Khám tổng quát");
+
+        Appoinment firstApp = userService.booking(bookingReq);
+        assertEquals("PENDING", firstApp.getStatus());
+        assertNotNull(firstApp.getDoctorSlot());
+        assertTrue(doctorSlotRepository.findByDoctorSlot_Id(firstApp.getDoctorSlot().getDoctorSlot_Id()).orElseThrow().isBook());
+
+        // Bác sĩ bấm xác nhận -> CONFIRMED
+        Appoinment confirmed = appoinmentService.confirmAppointment(doc.getDoctor_id(), firstApp.getAppoinments_id());
+        assertEquals("CONFIRMED", confirmed.getStatus());
+
+        // Bác sĩ khám xong -> COMPLETED và slot mở lại (book = false)
+        Appoinment completed = appoinmentService.completeAppointment(doc.getDoctor_id(), firstApp.getAppoinments_id());
+        assertEquals("COMPLETED", completed.getStatus());
+        assertFalse(doctorSlotRepository.findByDoctorSlot_Id(firstApp.getDoctorSlot().getDoctorSlot_Id()).orElseThrow().isBook());
+
+        // Bệnh nhân đặt lại slot vừa mở -> thành công với trạng thái PENDING
+        Appoinment secondApp = userService.booking(bookingReq);
+        assertEquals("PENDING", secondApp.getStatus());
+        assertNotEquals(firstApp.getAppoinments_id(), secondApp.getAppoinments_id());
+
+        // Kiểm tra State Machine: không cho phép hoàn thành lịch PENDING, hủy lịch COMPLETED, hay xác nhận lịch CANCELLED
+        assertThrows(RuntimeException.class, () ->
+                appoinmentService.completeAppointment(doc.getDoctor_id(), secondApp.getAppoinments_id()));
+        assertThrows(RuntimeException.class, () ->
+                appoinmentService.cancelAppointment(firstApp.getAppoinments_id()));
+
+        appoinmentService.cancelAppointment(secondApp.getAppoinments_id());
+        assertThrows(RuntimeException.class, () ->
+                appoinmentService.confirmAppointment(doc.getDoctor_id(), secondApp.getAppoinments_id()));
+
+        // Kiểm tra Validate ngày giờ: chặn tạo slot quá khứ hoặc startShift >= endShift
+        GenerateSlotsDTO pastSlotDto = new GenerateSlotsDTO();
+        pastSlotDto.setDoctorId(doc.getDoctor_id());
+        pastSlotDto.setWorkdate(LocalDate.now(AppoinmentService.CLINIC_ZONE).minusDays(1));
+        pastSlotDto.setStartShift(LocalTime.of(8, 0));
+        pastSlotDto.setEndShift(LocalTime.of(9, 0));
+        assertThrows(RuntimeException.class, () -> doctorSlotsService.createDoctorSlots(pastSlotDto));
+
+        GenerateSlotsDTO invalidShiftDto = new GenerateSlotsDTO();
+        invalidShiftDto.setDoctorId(doc.getDoctor_id());
+        invalidShiftDto.setWorkdate(tomorrow);
+        invalidShiftDto.setStartShift(LocalTime.of(10, 0));
+        invalidShiftDto.setEndShift(LocalTime.of(9, 0));
+        assertThrows(RuntimeException.class, () -> doctorSlotsService.createDoctorSlots(invalidShiftDto));
     }
 }

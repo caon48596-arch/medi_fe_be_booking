@@ -42,7 +42,7 @@ public class User implements Serializable {
     private String email;
     private String role;
     private String full_name;
-    private Integer phone;
+    private String phone;
     private String address;
 
     private boolean active;

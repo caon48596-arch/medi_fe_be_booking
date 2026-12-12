@@ -1,8 +1,12 @@
 package com.emedical.booking.config;
 
+import java.sql.Connection;
 import java.util.List;
 
+import javax.sql.DataSource;
+
 import org.springframework.boot.CommandLineRunner;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 import com.emedical.booking.entity.DoctorSlot;
@@ -27,6 +31,8 @@ public class DataInitializer implements CommandLineRunner {
     private final DoctorSlotRepository doctorSlotRepository;
     private final AppoinmentRepository appoinmentRepository;
     private final Medical_recordsRepository medicalRecordsRepository;
+    private final DataSource dataSource;
+    private final JdbcTemplate jdbcTemplate;
 
     @Override
     public void run(String... args) {
@@ -77,6 +83,72 @@ public class DataInitializer implements CommandLineRunner {
             log.info("Hoàn tất: Cơ sở dữ liệu đã sạch 100% dữ liệu ảo. Hệ thống sẵn sàng nhận dữ liệu thật từ người dùng.");
         } catch (Exception e) {
             log.warn("Lưu ý khi dọn dẹp dữ liệu ảo: {}", e.getMessage());
+        }
+
+        ensureSlotReuseConstraintRemoved();
+        ensurePhoneColumnsVarchar();
+    }
+
+    /**
+     * Drops legacy unique constraint on appoinments.doctor_slots_id created by earlier @OneToOne mapping
+     * so a DoctorSlot can accept new bookings after an earlier appointment is COMPLETED.
+     */
+    private void ensureSlotReuseConstraintRemoved() {
+        try (Connection conn = dataSource.getConnection()) {
+            String product = conn.getMetaData().getDatabaseProductName();
+            if (product != null && product.toLowerCase().contains("postgresql")) {
+                jdbcTemplate.execute("""
+                        DO $$
+                        DECLARE r RECORD;
+                        BEGIN
+                            FOR r IN (
+                                SELECT con.conname
+                                FROM pg_constraint con
+                                JOIN pg_class rel ON rel.oid = con.conrelid
+                                JOIN pg_attribute att ON att.attrelid = rel.oid AND att.attnum = ANY(con.conkey)
+                                WHERE rel.relname = 'appoinments'
+                                  AND con.contype = 'u'
+                                  AND lower(att.attname) = 'doctorslots_id'
+                            ) LOOP
+                                EXECUTE format('ALTER TABLE appoinments DROP CONSTRAINT IF EXISTS %I', r.conname);
+                            END LOOP;
+                        END $$;
+                        """);
+                jdbcTemplate.execute("""
+                        CREATE UNIQUE INDEX IF NOT EXISTS uq_appoinments_active_slot
+                        ON appoinments (doctorslots_id)
+                        WHERE doctorslots_id IS NOT NULL
+                          AND status IN ('PENDING', 'CONFIRMED', 'REASSIGNED_PENDING')
+                        """);
+            }
+        } catch (Exception e) {
+            log.debug("Không cần hoặc không thể gỡ constraint cũ trên appoinments.DoctorSlots_id: {}", e.getMessage());
+        }
+    }
+
+    private void ensurePhoneColumnsVarchar() {
+        try (Connection conn = dataSource.getConnection()) {
+            String product = conn.getMetaData().getDatabaseProductName();
+            if (product != null && product.toLowerCase().contains("postgresql")) {
+                jdbcTemplate.execute("""
+                        DO $$
+                        DECLARE r RECORD;
+                        BEGIN
+                            FOR r IN (
+                                SELECT table_name
+                                FROM information_schema.columns
+                                WHERE table_schema = current_schema()
+                                  AND table_name IN ('users', 'appoinments')
+                                  AND column_name = 'phone'
+                                  AND data_type IN ('integer', 'bigint', 'smallint')
+                            ) LOOP
+                                EXECUTE format('ALTER TABLE %I ALTER COLUMN phone TYPE varchar(20) USING phone::varchar', r.table_name);
+                            END LOOP;
+                        END $$;
+                        """);
+            }
+        } catch (Exception e) {
+            log.warn("Không thể chuyển đổi kiểu cột phone sang varchar(20): {}", e.getMessage());
         }
     }
 }

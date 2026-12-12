@@ -55,7 +55,7 @@ public class UserService {
             throw new RuntimeException("Email không được để trống");
         }
 
-        Integer phone = parsePhoneDigits(registerRequest.getPhone());
+        String phone = parsePhoneDigits(registerRequest.getPhone());
         String fullName = (registerRequest.getFullName() != null && !registerRequest.getFullName().isBlank())
                 ? registerRequest.getFullName().trim()
                 : username;
@@ -77,8 +77,12 @@ public class UserService {
     }
 
     public User validateCredentialsAndCreateOtp(LoginRequest loginRequest) {
+        return validateCredentialsAndCreateOtp(loginRequest, null);
+    }
+
+    public User validateCredentialsAndCreateOtp(LoginRequest loginRequest, String clientIp) {
         User user = authenticateCredentials(loginRequest);
-        otpService.issueLoginOtp(OtpService.USER_SCOPE, user.getUsername(), user.getEmail(), "Bệnh nhân");
+        otpService.issueLoginOtp(OtpService.USER_SCOPE, user.getUsername(), user.getEmail(), "Bệnh nhân", clientIp);
         return user;
     }
 
@@ -167,9 +171,9 @@ public class UserService {
             user.setAddress(updateUserRequest.getAddress());
         }
         if (updateUserRequest.getPhone() != null) {
-            user.setPhone(updateUserRequest.getPhone());
+            user.setPhone(parsePhoneDigits(updateUserRequest.getPhone()));
         } else if (updateUserRequest.getPhoneNumber() != null) {
-            Integer parsed = parsePhoneDigits(updateUserRequest.getPhoneNumber());
+            String parsed = parsePhoneDigits(updateUserRequest.getPhoneNumber());
             if (parsed != null) {
                 user.setPhone(parsed);
             }
@@ -195,11 +199,11 @@ public class UserService {
             throw new RuntimeException("Tên đăng nhập không được để trống");
         }
 
-        String username = loginRequest.getUsername().trim();
-        log.info("Đang kiểm tra thông tin đăng nhập cho bệnh nhân: {}", username);
+        String identifier = loginRequest.getUsername().trim();
+        log.info("Đang kiểm tra thông tin đăng nhập cho bệnh nhân: {}", identifier);
 
-        User user = userRepository.findByUsername(username)
-                .orElseThrow(() -> new RuntimeException("Không tìm thấy tài khoản: " + username));
+        User user = findByUsernameOrEmail(identifier)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy tài khoản: " + identifier));
 
         if (!passwordEncoder.matches(loginRequest.getPassword(), user.getPassword())) {
             throw new RuntimeException("Mật khẩu không chính xác");
@@ -217,14 +221,11 @@ public class UserService {
                 .or(() -> userRepository.findByEmailIgnoreCase(identifier));
     }
 
-    private Integer parsePhoneDigits(String rawPhone) {
+    private String parsePhoneDigits(String rawPhone) {
         if (rawPhone == null || rawPhone.isBlank()) {
             return null;
         }
-        try {
-            return Integer.parseInt(rawPhone.replaceAll("[^0-9]", ""));
-        } catch (NumberFormatException ignored) {
-            return null;
-        }
+        String digits = rawPhone.replaceAll("[^0-9]", "");
+        return digits.isEmpty() ? null : digits;
     }
 }
