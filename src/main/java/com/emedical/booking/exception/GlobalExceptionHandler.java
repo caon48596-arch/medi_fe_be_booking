@@ -39,6 +39,14 @@ public class GlobalExceptionHandler {
                 .body(new ResponseDTO<>(false, "Không tìm thấy API hoặc tài nguyên: /" + ex.getResourcePath(), null));
     }
 
+    @ExceptionHandler(org.springframework.dao.DataIntegrityViolationException.class)
+    public ResponseEntity<ResponseDTO<Void>> handleDataIntegrityViolation(
+            org.springframework.dao.DataIntegrityViolationException ex) {
+        log.warn("Xung đột dữ liệu khi lưu: {}", ex.getMessage());
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(new ResponseDTO<>(false, "Khung giờ khám này vừa có người khác đặt, vui lòng chọn khung giờ khác.", null));
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ResponseDTO<Void>> handleException(Exception ex) {
         log.warn("Xử lý yêu cầu thất bại: {}", ex.getMessage());

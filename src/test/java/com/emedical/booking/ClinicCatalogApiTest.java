@@ -3,6 +3,7 @@ package com.emedical.booking;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -10,6 +11,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.time.LocalDate;
+import java.time.LocalTime;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -22,8 +26,12 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
+import com.emedical.booking.entity.Appoinment;
+import com.emedical.booking.entity.AppointmentStatus;
+import com.emedical.booking.entity.ClinicDepartment;
 import com.emedical.booking.entity.Doctor;
 import com.emedical.booking.entity.User;
+import com.emedical.booking.repository.AppoinmentRepository;
 import com.emedical.booking.repository.ClinicDepartmentRepository;
 import com.emedical.booking.repository.DoctorRepository;
 import com.emedical.booking.repository.UserRepository;
@@ -45,6 +53,9 @@ class ClinicCatalogApiTest {
 
     @Autowired
     private ClinicDepartmentRepository departmentRepository;
+
+    @Autowired
+    private AppoinmentRepository appoinmentRepository;
 
     @Autowired
     private ClinicCatalogService clinicCatalogService;
@@ -134,7 +145,82 @@ class ClinicCatalogApiTest {
     }
 
     @Test
-    void adminCatalogCrud_RequiresAdminRole_AndAllowsAdminCreateUpdateDelete() throws Exception {
+    void suggestDepartment_PrioritizesAgeFirst_BeforeSymptoms() throws Exception {
+        // Dưới 16 tuổi -> luôn gợi ý Nhi dù có triệu chứng chung (sốt, ho)
+        mockMvc.perform(post("/api/catalog/suggest-department")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "age": 8,
+                                  "symptoms": ["sốt", "ho"],
+                                  "freeText": ""
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.suggestedDepartment").value("Nhi"))
+                .andExpect(jsonPath("$.data.suggestionBasis").value("AGE"))
+                .andExpect(jsonPath("$.data.hasEmergencyWarning").value(false))
+                .andExpect(content().string(not(containsString("Cúm"))))
+                .andExpect(content().string(not(containsString("Viêm phế quản"))));
+
+        mockMvc.perform(post("/api/catalog/suggest-department")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "age": 15,
+                                  "symptoms": ["sốt"],
+                                  "freeText": ""
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.suggestedDepartment").value("Nhi"))
+                .andExpect(jsonPath("$.data.suggestionBasis").value("AGE"));
+
+        // Từ 16 tuổi trở lên -> luôn gợi ý Nội tổng quát
+        mockMvc.perform(post("/api/catalog/suggest-department")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "age": 16,
+                                  "symptoms": ["sốt"],
+                                  "freeText": ""
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.suggestedDepartment").value("Nội tổng quát"))
+                .andExpect(jsonPath("$.data.suggestionBasis").value("AGE"));
+
+        mockMvc.perform(post("/api/catalog/suggest-department")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "age": 30,
+                                  "symptoms": ["sốt", "ho"],
+                                  "freeText": ""
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.suggestedDepartment").value("Nội tổng quát"))
+                .andExpect(jsonPath("$.data.suggestionBasis").value("AGE"));
+
+        // Trẻ 5 tuổi có dấu hiệu nguy hiểm -> gợi ý Nhi + bật cảnh báo cấp cứu
+        mockMvc.perform(post("/api/catalog/suggest-department")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "age": 5,
+                                  "symptoms": ["khó thở"],
+                                  "freeText": ""
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.suggestedDepartment").value("Nhi"))
+                .andExpect(jsonPath("$.data.hasEmergencyWarning").value(true))
+                .andExpect(jsonPath("$.data.matchedEmergencySymptoms", hasItem("khó thở")));
+    }
+
+    @Test
+    void adminCatalogCrud_EnforcesFixedDepartments_AndDiseaseDeleteConfirmation() throws Exception {
         // 1. Chưa đăng nhập -> 401
         mockMvc.perform(get("/api/admin/catalog/tree"))
                 .andExpect(status().isUnauthorized());
@@ -180,34 +266,68 @@ class ClinicCatalogApiTest {
                         .content("{\"name\":\"Khoa Test\"}"))
                 .andExpect(status().isForbidden());
 
-        // ROLE_ADMIN thêm/sửa/xóa Khoa -> Bệnh -> Triệu chứng thành công
-        MvcResult deptRes = mockMvc.perform(post("/api/admin/catalog/departments")
+        ClinicDepartment internalDept = departmentRepository.findByNameIgnoreCase("Nội tổng quát").orElseThrow();
+        ClinicDepartment pediatricsDept = departmentRepository.findByNameIgnoreCase("Nhi").orElseThrow();
+
+        // Admin KHÔNG được thêm khoa thứ 3
+        mockMvc.perform(post("/api/admin/catalog/departments")
                         .session(adminSession)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
-                                  "code": "TEST_DEPT",
-                                  "name": "Khoa Thử Nghiệm",
-                                  "description": "Mô tả thử nghiệm"
+                                  "code": "CARDIO",
+                                  "name": "Tim mạch",
+                                  "description": "Khoa thứ 3 không hợp lệ"
                                 }
                                 """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.id").isNumber())
-                .andReturn();
-        long deptId = objectMapper.readTree(deptRes.getResponse().getContentAsString())
-                .path("data").path("id").asLong();
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false));
 
-        mockMvc.perform(put("/api/admin/catalog/departments/{id}", deptId)
+        // Admin KHÔNG được đổi tên / mã hoặc ẩn 2 khoa cố định
+        mockMvc.perform(put("/api/admin/catalog/departments/{id}", internalDept.getId())
                         .session(adminSession)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "name": "Khoa Thử Nghiệm Cập Nhật"
-                                }
-                                """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.name").value("Khoa Thử Nghiệm Cập Nhật"));
+                        .content("{\"name\": \"Khoa Nội Đổi Tên\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false));
 
+        mockMvc.perform(put("/api/admin/catalog/departments/{id}", pediatricsDept.getId())
+                        .session(adminSession)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"code\": \"OTHER_CODE\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false));
+
+        // Admin KHÔNG được xóa 2 khoa cố định
+        mockMvc.perform(delete("/api/admin/catalog/departments/{id}", internalDept.getId()).session(adminSession))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false));
+        mockMvc.perform(delete("/api/admin/catalog/departments/{id}", pediatricsDept.getId()).session(adminSession))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false));
+
+        // Admin ĐƯỢC cập nhật mô tả của khoa cố định
+        mockMvc.perform(put("/api/admin/catalog/departments/{id}", internalDept.getId())
+                        .session(adminSession)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"description\": \"Mô tả mới của khoa Nội tổng quát\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.name").value("Nội tổng quát"))
+                .andExpect(jsonPath("$.data.description").value("Mô tả mới của khoa Nội tổng quát"));
+
+        // Tạo một lịch hẹn cũ để đảm bảo xóa bệnh/triệu chứng không làm lỗi lịch hẹn cũ
+        Appoinment existingAppointment = appoinmentRepository.save(Appoinment.builder()
+                .patientName("Bệnh nhân cũ")
+                .patientAge(28)
+                .phone("0912345678")
+                .date(LocalDate.now().plusDays(1))
+                .startTime(LocalTime.of(9, 0))
+                .reason("triệu chứng thử")
+                .status(AppointmentStatus.PENDING.name())
+                .active(true)
+                .build());
+
+        // Thêm Bệnh -> Triệu chứng thuộc khoa Nội tổng quát
         MvcResult disRes = mockMvc.perform(post("/api/admin/catalog/diseases")
                         .session(adminSession)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -217,7 +337,7 @@ class ClinicCatalogApiTest {
                                   "name": "Bệnh Thử Nghiệm",
                                   "note": "ghi chú mẫu"
                                 }
-                                """.formatted(deptId)))
+                                """.formatted(internalDept.getId())))
                 .andExpect(status().isOk())
                 .andReturn();
         long diseaseId = objectMapper.readTree(disRes.getResponse().getContentAsString())
@@ -226,11 +346,7 @@ class ClinicCatalogApiTest {
         mockMvc.perform(put("/api/admin/catalog/diseases/{id}", diseaseId)
                         .session(adminSession)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "name": "Bệnh Thử Nghiệm Sửa"
-                                }
-                                """))
+                        .content("{\"name\": \"Bệnh Thử Nghiệm Sửa\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.name").value("Bệnh Thử Nghiệm Sửa"));
 
@@ -263,12 +379,17 @@ class ClinicCatalogApiTest {
                 .andExpect(jsonPath("$.data.name").value("triệu chứng đã sửa"))
                 .andExpect(jsonPath("$.data.emergency").value(false));
 
-        mockMvc.perform(delete("/api/admin/catalog/symptoms/{id}", symptomId).session(adminSession))
-                .andExpect(status().isOk());
+        // Xóa bệnh còn triệu chứng mà KHÔNG confirm -> 400
         mockMvc.perform(delete("/api/admin/catalog/diseases/{id}", diseaseId).session(adminSession))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.message").value(containsString("triệu chứng")));
+
+        // Xóa bệnh còn triệu chứng CÓ confirm=true -> 200 OK và lịch hẹn cũ vẫn nguyên vẹn
+        mockMvc.perform(delete("/api/admin/catalog/diseases/{id}?confirm=true", diseaseId).session(adminSession))
                 .andExpect(status().isOk());
-        mockMvc.perform(delete("/api/admin/catalog/departments/{id}", deptId).session(adminSession))
-                .andExpect(status().isOk());
+
+        assertTrue(appoinmentRepository.findById(existingAppointment.getAppoinments_id()).isPresent());
     }
 
     private MockHttpSession loginUserSession(String username, String password) throws Exception {

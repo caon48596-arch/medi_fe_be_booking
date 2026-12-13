@@ -262,8 +262,21 @@ export const authApi = {
 // ==================== CATALOG APIs (KHOA -> BỆNH -> TRIỆU CHỨNG) ====================
 export const catalogApi = {
   getTree: () => createClient().get('/api/catalog/tree'),
-  suggestDepartment: (symptoms = [], freeText = '') =>
-    createClient().post('/api/catalog/suggest-department', { symptoms, freeText }),
+  suggestDepartment: (payloadOrSymptoms = [], freeTextArg = '') => {
+    const payload = Array.isArray(payloadOrSymptoms)
+      ? { symptoms: payloadOrSymptoms, freeText: freeTextArg }
+      : {
+          age:
+            payloadOrSymptoms?.age !== '' &&
+            payloadOrSymptoms?.age !== null &&
+            payloadOrSymptoms?.age !== undefined
+              ? Number(payloadOrSymptoms.age)
+              : null,
+          symptoms: Array.isArray(payloadOrSymptoms?.symptoms) ? payloadOrSymptoms.symptoms : [],
+          freeText: payloadOrSymptoms?.freeText || '',
+        };
+    return createClient().post('/api/catalog/suggest-department', payload);
+  },
 };
 
 // ==================== ADMIN APIs ====================
@@ -283,7 +296,10 @@ export const adminApi = {
   deleteDepartment: (id) => createClient().delete(`/api/admin/catalog/departments/${id}`),
   createDisease: (data) => createClient().post('/api/admin/catalog/diseases', data),
   updateDisease: (id, data) => createClient().put(`/api/admin/catalog/diseases/${id}`, data),
-  deleteDisease: (id) => createClient().delete(`/api/admin/catalog/diseases/${id}`),
+  deleteDisease: (id, confirm = false) =>
+    createClient().delete(`/api/admin/catalog/diseases/${id}`, {
+      params: confirm ? { confirm: true } : {},
+    }),
   createSymptom: (data) => createClient().post('/api/admin/catalog/symptoms', data),
   updateSymptom: (id, data) => createClient().put(`/api/admin/catalog/symptoms/${id}`, data),
   deleteSymptom: (id) => createClient().delete(`/api/admin/catalog/symptoms/${id}`),

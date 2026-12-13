@@ -27,6 +27,11 @@ import lombok.extern.slf4j.Slf4j;
 @Transactional
 public class ClinicCatalogService {
 
+    public static final String CODE_INTERNAL = "INTERNAL";
+    public static final String NAME_INTERNAL = "Nội tổng quát";
+    public static final String CODE_PEDIATRICS = "PEDIATRICS";
+    public static final String NAME_PEDIATRICS = "Nhi";
+
     public static final String DISCLAIMER =
             "Hệ thống chỉ gợi ý khoa phù hợp, KHÔNG tự chẩn đoán bệnh. Bác sĩ mới là người thăm khám và kết luận.";
 
@@ -203,6 +208,14 @@ public class ClinicCatalogService {
 
     @Transactional(readOnly = true)
     public Map<String, Object> suggestDepartment(List<String> selectedSymptoms, String freeText) {
+        return suggestDepartment(null, selectedSymptoms, freeText);
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> suggestDepartment(Integer age, List<String> selectedSymptoms, String freeText) {
+        if (age != null && (age < 0 || age > 150)) {
+            throw new RuntimeException("Tuổi bệnh nhân không hợp lệ (0 - 150)");
+        }
         List<String> normalizedSelected = new ArrayList<>();
         if (selectedSymptoms != null) {
             for (String item : selectedSymptoms) {
@@ -252,11 +265,33 @@ public class ClinicCatalogService {
         }
 
         String suggestedDepartment = null;
-        int bestScore = 0;
-        for (Map.Entry<String, Integer> entry : departmentScores.entrySet()) {
-            if (entry.getValue() > bestScore) {
-                bestScore = entry.getValue();
-                suggestedDepartment = entry.getKey();
+        String suggestionBasis;
+        String suggestionReason;
+
+        if (age != null) {
+            if (age < 16) {
+                suggestedDepartment = NAME_PEDIATRICS;
+                suggestionBasis = "AGE";
+                suggestionReason = "Bệnh nhân dưới 16 tuổi (" + age + " tuổi) được ưu tiên khám tại khoa Nhi.";
+            } else {
+                suggestedDepartment = NAME_INTERNAL;
+                suggestionBasis = "AGE";
+                suggestionReason = "Bệnh nhân từ 16 tuổi trở lên (" + age + " tuổi) được ưu tiên khám tại khoa Nội tổng quát.";
+            }
+        } else {
+            int bestScore = 0;
+            for (Map.Entry<String, Integer> entry : departmentScores.entrySet()) {
+                if (entry.getValue() > bestScore) {
+                    bestScore = entry.getValue();
+                    suggestedDepartment = entry.getKey();
+                }
+            }
+            if (suggestedDepartment != null) {
+                suggestionBasis = "SYMPTOMS";
+                suggestionReason = "Gợi ý khoa " + suggestedDepartment + " dựa trên triệu chứng đã chọn.";
+            } else {
+                suggestionBasis = "NONE";
+                suggestionReason = "Vui lòng nhập tuổi hoặc chọn triệu chứng để hệ thống gợi ý khoa phù hợp.";
             }
         }
 
@@ -264,7 +299,10 @@ public class ClinicCatalogService {
 
         // Lưu ý nghiệp vụ bắt buộc: chỉ gợi ý khoa phù hợp, KHÔNG trả về tên bệnh hay tự chẩn đoán
         Map<String, Object> result = new LinkedHashMap<>();
+        result.put("age", age);
         result.put("suggestedDepartment", suggestedDepartment);
+        result.put("suggestionBasis", suggestionBasis);
+        result.put("suggestionReason", suggestionReason);
         result.put("departmentScores", departmentScores);
         result.put("hasEmergencyWarning", hasEmergencyWarning);
         result.put("matchedEmergencySymptoms", new ArrayList<>(matchedEmergencySymptoms));
@@ -276,64 +314,32 @@ public class ClinicCatalogService {
     // ==================== ADMIN CRUD: KHOA ====================
 
     public ClinicDepartment createDepartment(String code, String name, String description, Boolean active) {
-        if (name == null || name.isBlank()) {
-            throw new RuntimeException("Tên khoa không được để trống");
-        }
-        String cleanName = name.trim();
-        String cleanCode = (code != null && !code.isBlank())
-                ? code.trim().toUpperCase(Locale.ROOT)
-                : generateCodeFromName(cleanName);
-
-        if (departmentRepository.findByCodeIgnoreCase(cleanCode).isPresent()) {
-            throw new RuntimeException("Mã khoa " + cleanCode + " đã tồn tại");
-        }
-        if (departmentRepository.findByNameIgnoreCase(cleanName).isPresent()) {
-            throw new RuntimeException("Tên khoa " + cleanName + " đã tồn tại");
-        }
-
-        return departmentRepository.save(ClinicDepartment.builder()
-                .code(cleanCode)
-                .name(cleanName)
-                .description(description != null ? description.trim() : null)
-                .active(active == null || active)
-                .build());
+        throw new RuntimeException("Phòng khám chỉ hỗ trợ cố định 2 khoa: Nội tổng quát và Nhi. Không được thêm khoa mới.");
     }
 
     public ClinicDepartment updateDepartment(Long id, String code, String name, String description, Boolean active) {
         ClinicDepartment dept = departmentRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy khoa ID: " + id));
 
-        if (code != null && !code.isBlank()) {
-            String cleanCode = code.trim().toUpperCase(Locale.ROOT);
-            departmentRepository.findByCodeIgnoreCase(cleanCode)
-                    .filter(existing -> !existing.getId().equals(id))
-                    .ifPresent(existing -> {
-                        throw new RuntimeException("Mã khoa " + cleanCode + " đã tồn tại");
-                    });
-            dept.setCode(cleanCode);
+        if (code != null && !code.isBlank() && !code.trim().equalsIgnoreCase(dept.getCode())) {
+            throw new RuntimeException("Không được đổi mã của 2 khoa cố định Nội tổng quát và Nhi");
         }
-        if (name != null && !name.isBlank()) {
-            String cleanName = name.trim();
-            departmentRepository.findByNameIgnoreCase(cleanName)
-                    .filter(existing -> !existing.getId().equals(id))
-                    .ifPresent(existing -> {
-                        throw new RuntimeException("Tên khoa " + cleanName + " đã tồn tại");
-                    });
-            dept.setName(cleanName);
+        if (name != null && !name.isBlank() && !name.trim().equalsIgnoreCase(dept.getName())) {
+            throw new RuntimeException("Không được đổi tên 2 khoa cố định Nội tổng quát và Nhi");
+        }
+        if (Boolean.FALSE.equals(active)) {
+            throw new RuntimeException("Không được ẩn 2 khoa cố định Nội tổng quát và Nhi");
         }
         if (description != null) {
             dept.setDescription(description.trim());
-        }
-        if (active != null) {
-            dept.setActive(active);
         }
         return departmentRepository.save(dept);
     }
 
     public void deleteDepartment(Long id) {
-        ClinicDepartment dept = departmentRepository.findById(id)
+        departmentRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy khoa ID: " + id));
-        departmentRepository.delete(dept);
+        throw new RuntimeException("Không được xóa 2 khoa cố định Nội tổng quát và Nhi");
     }
 
     // ==================== ADMIN CRUD: BỆNH ====================
@@ -378,8 +384,18 @@ public class ClinicCatalogService {
     }
 
     public void deleteDisease(Long id) {
+        deleteDisease(id, false);
+    }
+
+    public void deleteDisease(Long id, boolean confirm) {
         ClinicDisease disease = diseaseRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy bệnh lý ID: " + id));
+        List<ClinicSymptom> symptoms = symptomRepository.findByDiseaseIdOrderByIdAsc(id);
+        if (!symptoms.isEmpty() && !confirm) {
+            throw new RuntimeException(
+                    "Bệnh \"" + disease.getName() + "\" vẫn còn " + symptoms.size()
+                            + " triệu chứng. Vui lòng xác nhận để xóa cả bệnh và các triệu chứng liên quan.");
+        }
         diseaseRepository.delete(disease);
     }
 
@@ -435,11 +451,28 @@ public class ClinicCatalogService {
             return false;
         }
         for (String sel : normalizedSelected) {
-            if (sel.equals(normTarget) || sel.contains(normTarget) || normTarget.contains(sel)) {
+            if (sel.equals(normTarget) || containsWholePhrase(sel, normTarget)) {
                 return true;
             }
         }
-        return !normalizedFreeText.isEmpty() && normalizedFreeText.contains(normTarget);
+        return !normalizedFreeText.isEmpty() && containsWholePhrase(normalizedFreeText, normTarget);
+    }
+
+    private boolean containsWholePhrase(String text, String phrase) {
+        if (text == null || text.isEmpty() || phrase == null || phrase.isEmpty()) {
+            return false;
+        }
+        int idx = 0;
+        while ((idx = text.indexOf(phrase, idx)) >= 0) {
+            boolean startOk = idx == 0 || !Character.isLetterOrDigit(text.charAt(idx - 1));
+            int endIdx = idx + phrase.length();
+            boolean endOk = endIdx == text.length() || !Character.isLetterOrDigit(text.charAt(endIdx));
+            if (startOk && endOk) {
+                return true;
+            }
+            idx += 1;
+        }
+        return false;
     }
 
     private String normalizeText(String input) {

@@ -240,12 +240,6 @@ export default function AdminSection({ currentUser, showToast }) {
     [catalogDepartments, selectedDeptId]
   );
 
-  const openAddDeptModal = () => {
-    setEditingDept(null);
-    setDeptForm({ code: '', name: '', description: '', active: true });
-    setDeptModalOpen(true);
-  };
-
   const openEditDeptModal = (dept) => {
     setEditingDept(dept);
     setDeptForm({
@@ -259,49 +253,22 @@ export default function AdminSection({ currentUser, showToast }) {
 
   const handleSaveDept = async (e) => {
     e.preventDefault();
-    if (!deptForm.name.trim()) {
-      showToast?.('Vui lòng nhập tên khoa.', 'error');
+    if (!editingDept) {
+      showToast?.('Phòng khám chỉ có cố định 2 khoa: Nội tổng quát và Nhi.', 'error');
       return;
     }
     setSavingCatalog(true);
     try {
-      if (editingDept) {
-        await adminApi.updateDepartment(editingDept.id, {
-          code: deptForm.code.trim(),
-          name: deptForm.name.trim(),
-          description: deptForm.description.trim(),
-          active: deptForm.active,
-        });
-        showToast?.('Đã cập nhật khoa.');
-      } else {
-        const res = await adminApi.createDepartment({
-          code: deptForm.code.trim(),
-          name: deptForm.name.trim(),
-          description: deptForm.description.trim(),
-          active: deptForm.active,
-        });
-        if (res.data?.id) setSelectedDeptId(res.data.id);
-        showToast?.('Đã thêm khoa mới.');
-      }
+      await adminApi.updateDepartment(editingDept.id, {
+        description: deptForm.description.trim(),
+      });
+      showToast?.('Đã cập nhật mô tả khoa.');
       setDeptModalOpen(false);
       await loadCatalog();
     } catch (err) {
       showToast?.(err.message || 'Không thể lưu thông tin khoa.', 'error');
     } finally {
       setSavingCatalog(false);
-    }
-  };
-
-  const handleDeleteDept = async (dept) => {
-    if (!window.confirm(`Xóa khoa "${dept.name}" sẽ xóa toàn bộ bệnh và triệu chứng thuộc khoa này. Xác nhận?`)) {
-      return;
-    }
-    try {
-      await adminApi.deleteDepartment(dept.id);
-      showToast?.('Đã xóa khoa.');
-      await loadCatalog();
-    } catch (err) {
-      showToast?.(err.message || 'Không thể xóa khoa.', 'error');
     }
   };
 
@@ -358,9 +325,21 @@ export default function AdminSection({ currentUser, showToast }) {
   };
 
   const handleDeleteDisease = async (disease) => {
-    if (!window.confirm(`Xác nhận xóa bệnh "${disease.name}" và các triệu chứng liên quan?`)) return;
+    const symptomList = Array.isArray(disease.symptoms) ? disease.symptoms : [];
+    if (symptomList.length > 0) {
+      const symptomNames = symptomList.map((s) => s.name).join(', ');
+      if (
+        !window.confirm(
+          `Bệnh "${disease.name}" vẫn còn ${symptomList.length} triệu chứng (${symptomNames}). Xóa bệnh này sẽ xóa các triệu chứng đi kèm nhưng không ảnh hưởng đến lịch hẹn cũ. Bạn có chắc chắn muốn xóa?`
+        )
+      ) {
+        return;
+      }
+    } else if (!window.confirm(`Xác nhận xóa bệnh "${disease.name}"?`)) {
+      return;
+    }
     try {
-      await adminApi.deleteDisease(disease.id);
+      await adminApi.deleteDisease(disease.id, symptomList.length > 0);
       showToast?.('Đã xóa bệnh lý.');
       await loadCatalog();
     } catch (err) {
@@ -648,7 +627,12 @@ export default function AdminSection({ currentUser, showToast }) {
                       <tr key={app.appoinments_id}>
                         <td><strong>#{app.appoinments_id}</strong></td>
                         <td>
-                          <div>{app.patientName || '--'}</div>
+                          <div>
+                            {app.patientName || '--'}
+                            {app.patientAge != null && (
+                              <span className="td-muted"> ({app.patientAge} tuổi)</span>
+                            )}
+                          </div>
                           <div className="td-muted">{app.phone || '--'}</div>
                         </td>
                         <td>{app.doctorUsername ? `BS. ${app.doctorUsername}` : '--'}</td>
@@ -714,7 +698,8 @@ export default function AdminSection({ currentUser, showToast }) {
                 <FolderTree size={18} color="#0284C7" />
                 <h2 className="card-title">Danh mục Khoa → Bệnh → Triệu chứng</h2>
               </div>
-              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                <span className="badge badge-neutral">Cố định 2 khoa: Nội tổng quát &amp; Nhi</span>
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
@@ -723,10 +708,6 @@ export default function AdminSection({ currentUser, showToast }) {
                 >
                   <RefreshCw size={14} />
                   <span>Làm mới</span>
-                </button>
-                <button type="button" className="btn btn-primary btn-sm" onClick={openAddDeptModal}>
-                  <Plus size={14} />
-                  <span>Thêm khoa</span>
                 </button>
               </div>
             </div>
@@ -775,17 +756,9 @@ export default function AdminSection({ currentUser, showToast }) {
                             type="button"
                             className="btn btn-secondary btn-sm"
                             onClick={() => openEditDeptModal(dept)}
-                            title="Sửa khoa"
+                            title="Sửa mô tả khoa"
                           >
                             <Edit3 size={13} />
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-danger btn-sm"
-                            onClick={() => handleDeleteDept(dept)}
-                            title="Xóa khoa"
-                          >
-                            <Trash2 size={13} />
                           </button>
                         </div>
                       </div>
@@ -1032,37 +1005,38 @@ export default function AdminSection({ currentUser, showToast }) {
         </div>
       )}
 
-      {/* ==================== MODAL THÊM / SỬA KHOA ==================== */}
+      {/* ==================== MODAL SỬA MÔ TẢ KHOA ==================== */}
       {deptModalOpen && (
         <div className="modal-backdrop" role="dialog" aria-modal="true">
           <div className="modal-card">
             <div className="modal-header">
-              <h3 className="modal-title">{editingDept ? 'Sửa thông tin khoa' : 'Thêm khoa mới'}</h3>
+              <h3 className="modal-title">Sửa mô tả khoa</h3>
               <button type="button" className="modal-close" onClick={() => setDeptModalOpen(false)} aria-label="Đóng">
                 <X size={18} />
               </button>
             </div>
             <form onSubmit={handleSaveDept} className="page-stack" style={{ gap: '12px' }}>
+              <div className="inline-alert inline-alert-info">
+                <span>Tên và mã của 2 khoa Nội tổng quát và Nhi được cố định.</span>
+              </div>
               <div className="form-field">
-                <label className="form-label" htmlFor="deptName">Tên khoa *</label>
+                <label className="form-label" htmlFor="deptName">Tên khoa (cố định)</label>
                 <input
                   id="deptName"
                   type="text"
                   className="form-control"
                   value={deptForm.name}
-                  onChange={(e) => setDeptForm({ ...deptForm, name: e.target.value })}
-                  required
+                  disabled
                 />
               </div>
               <div className="form-field">
-                <label className="form-label" htmlFor="deptCode">Mã khoa</label>
+                <label className="form-label" htmlFor="deptCode">Mã khoa (cố định)</label>
                 <input
                   id="deptCode"
                   type="text"
                   className="form-control"
                   value={deptForm.code}
-                  onChange={(e) => setDeptForm({ ...deptForm, code: e.target.value })}
-                  placeholder="Tự tạo nếu để trống"
+                  disabled
                 />
               </div>
               <div className="form-field">
@@ -1074,20 +1048,12 @@ export default function AdminSection({ currentUser, showToast }) {
                   onChange={(e) => setDeptForm({ ...deptForm, description: e.target.value })}
                 />
               </div>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px' }}>
-                <input
-                  type="checkbox"
-                  checked={deptForm.active}
-                  onChange={(e) => setDeptForm({ ...deptForm, active: e.target.checked })}
-                />
-                <span>Đang hiển thị</span>
-              </label>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
                 <button type="button" className="btn btn-secondary" onClick={() => setDeptModalOpen(false)}>
                   Hủy
                 </button>
                 <button type="submit" className="btn btn-primary" disabled={savingCatalog}>
-                  {savingCatalog ? 'Đang lưu...' : 'Lưu khoa'}
+                  {savingCatalog ? 'Đang lưu...' : 'Lưu mô tả'}
                 </button>
               </div>
             </form>

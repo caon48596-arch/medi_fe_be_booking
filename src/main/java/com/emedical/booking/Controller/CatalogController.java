@@ -31,12 +31,22 @@ public class CatalogController {
     }
 
     @PostMapping("/suggest-department")
-    @SuppressWarnings("unchecked")
     public ResponseEntity<ResponseDTO<Map<String, Object>>> suggestDepartment(
             @RequestBody(required = false) Map<String, Object> body) {
+        Integer age = null;
         List<String> symptoms = List.of();
         String freeText = null;
         if (body != null) {
+            Object rawAge = body.get("age");
+            if (rawAge instanceof Number num) {
+                age = num.intValue();
+            } else if (rawAge != null && !String.valueOf(rawAge).isBlank()) {
+                try {
+                    age = Integer.valueOf(String.valueOf(rawAge).trim());
+                } catch (NumberFormatException ex) {
+                    throw new RuntimeException("Tuổi bệnh nhân phải là số hợp lệ");
+                }
+            }
             Object rawSymptoms = body.get("symptoms");
             if (rawSymptoms instanceof List<?> list) {
                 symptoms = list.stream().map(String::valueOf).toList();
@@ -48,6 +58,6 @@ public class CatalogController {
         return ResponseEntity.ok(new ResponseDTO<>(
                 true,
                 "Gợi ý khoa phù hợp thành công",
-                clinicCatalogService.suggestDepartment(symptoms, freeText)));
+                clinicCatalogService.suggestDepartment(age, symptoms, freeText)));
     }
 }

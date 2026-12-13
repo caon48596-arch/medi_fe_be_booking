@@ -1937,3 +1937,144 @@ textarea.form-control {
     grid-template-columns: 1fr;
   }
 }
+
+/* ==================== PART 3A: SYMPTOM CHECKBOXES, SUGGESTION & DOCTOR PICKER ==================== */
+.symptom-checkbox-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.symptom-check-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+  transition: all 0.15s ease;
+}
+
+.symptom-check-item:hover {
+  border-color: var(--primary);
+  background-color: var(--primary-light);
+}
+
+.symptom-check-item.checked {
+  border-color: var(--primary);
+  background-color: var(--primary-light);
+  color: var(--primary-hover);
+  font-weight: 600;
+}
+
+.symptom-check-item.is-emergency {
+  border-color: var(--danger-border);
+  color: #B91C1C;
+}
+
+.symptom-check-item.is-emergency.checked {
+  background-color: var(--danger-bg);
+  border-color: #DC2626;
+  color: #991B1B;
+}
+
+.symptom-emergency-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #B91C1C;
+  margin-bottom: 8px;
+}
+
+.suggestion-banner {
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--primary-border);
+  background-color: var(--primary-light);
+}
+
+.suggestion-banner-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.suggestion-banner-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #0C4A6E;
+}
+
+.suggestion-banner-reason {
+  font-size: 13.5px;
+  color: var(--text-main);
+  margin-top: 3px;
+}
+
+.suggestion-banner-disclaimer {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  margin-top: 4px;
+}
+
+.doctor-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.doctor-picker-card {
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: all 0.15s ease;
+}
+
+.doctor-picker-card:hover {
+  border-color: var(--primary);
+  background-color: var(--bg-page);
+}
+
+.doctor-picker-card.active {
+  border-color: var(--primary);
+  background-color: var(--primary-light);
+  box-shadow: 0 0 0 2px rgba(2, 132, 199, 0.15);
+}
+
+.doctor-picker-name {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.doctor-picker-meta {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.doctor-picker-slots {
+  font-size: 12.5px;
+  font-weight: 600;
+  margin-top: 4px;
+}
+
+.doctor-picker-slots.has-slots {
+  color: var(--success);
+}
+
+.doctor-picker-slots.no-slots {
+  color: var(--text-muted);
+}

@@ -58,6 +58,8 @@ public class Appoinment implements Serializable {
     private Long doctor_id;
     
     private String patientName;
+    @Column(name = "patient_age")
+    private Integer patientAge;
     private Long patient_id;
     private String doctorUsername;
     private LocalDate date;

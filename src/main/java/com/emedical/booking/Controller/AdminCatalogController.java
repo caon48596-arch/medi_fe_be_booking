@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.emedical.booking.dto.ResponseDTO.ResponseDTO;
@@ -88,8 +89,10 @@ public class AdminCatalogController {
     }
 
     @DeleteMapping("/diseases/{id}")
-    public ResponseEntity<ResponseDTO<Void>> deleteDisease(@PathVariable Long id) {
-        clinicCatalogService.deleteDisease(id);
+    public ResponseEntity<ResponseDTO<Void>> deleteDisease(
+            @PathVariable Long id,
+            @RequestParam(name = "confirm", defaultValue = "false") boolean confirm) {
+        clinicCatalogService.deleteDisease(id, confirm);
         return ResponseEntity.ok(new ResponseDTO<>(true, "Đã xóa bệnh lý thành công", null));
     }
 

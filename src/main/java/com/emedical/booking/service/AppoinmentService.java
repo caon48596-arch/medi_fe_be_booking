@@ -93,6 +93,11 @@ public class AppoinmentService {
     public Appoinment bookAppointment(BookingRequest bookingRequest) {
         log.info("User {} đang đặt lịch với chuyên khoa: {}", bookingRequest.getUsername(), bookingRequest.getSpecialty());
 
+        if (bookingRequest.getPatientAge() != null
+                && (bookingRequest.getPatientAge() < 0 || bookingRequest.getPatientAge() > 150)) {
+            throw new RuntimeException("Tuổi bệnh nhân không hợp lệ (0 - 150)");
+        }
+
         User user = null;
         if (bookingRequest.getUsername() != null && !bookingRequest.getUsername().isBlank()) {
             user = userRepository.findByUsername(bookingRequest.getUsername().trim()).orElse(null);
@@ -107,6 +112,12 @@ public class AppoinmentService {
         DoctorSlot doctorSlot;
         if (bookingRequest.getSlotId() != null) {
             doctorSlot = doctorSlotsService.occupySlot(bookingRequest.getSlotId());
+            if (bookingRequest.getDoctorId() != null) {
+                Doctor slotDoc = doctorSlot.getDoctor();
+                if (slotDoc == null || !bookingRequest.getDoctorId().equals(slotDoc.getDoctor_id())) {
+                    throw new RuntimeException("Khung giờ đã chọn không thuộc bác sĩ đã chọn");
+                }
+            }
         } else if (requestedDate != null && requestedStartTime != null) {
             doctorSlot = doctorSlotsService
                     .findAndOccupyMatchingSlot(bookingRequest.getSpecialty(), requestedDate, requestedStartTime)
@@ -123,19 +134,28 @@ public class AppoinmentService {
         String patientName = resolvePatientName(bookingRequest, user);
         String email = resolveEmail(bookingRequest, user);
         String phone = resolvePhone(bookingRequest, user);
+        String resolvedReason = bookingRequest.getReason();
+        if ((resolvedReason == null || resolvedReason.isBlank())
+                && bookingRequest.getSymptoms() != null && !bookingRequest.getSymptoms().isEmpty()) {
+            resolvedReason = bookingRequest.getSymptoms().stream()
+                    .filter(s -> s != null && !s.isBlank())
+                    .map(String::trim)
+                    .collect(java.util.stream.Collectors.joining(", "));
+        }
 
         Appoinment appoinment = Appoinment.builder()
                 .user(user)
                 .doctor(doctor)
                 .doctorSlot(doctorSlot)
                 .patientName(patientName)
+                .patientAge(bookingRequest.getPatientAge())
                 .patient_id(user != null ? user.getUser_id() : null)
                 .doctorUsername(doctor != null ? doctor.getUsername() : null)
                 .email(email)
                 .phone(phone)
                 .date(date)
                 .startTime(startTime)
-                .reason(bookingRequest.getReason())
+                .reason(resolvedReason)
                 .status(AppointmentStatus.PENDING.name())
                 .active(true)
                 .build();
