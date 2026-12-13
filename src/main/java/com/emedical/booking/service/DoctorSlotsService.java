@@ -155,6 +155,21 @@ public class DoctorSlotsService {
         return doctorSlotRepository.save(fixDoctorSlot);
     }
 
+    public void verifySlotOwnership(Long slotId, Long currentDoctorId) {
+        if (slotId == null) {
+            throw new RuntimeException("Thiếu mã khung giờ cần thao tác");
+        }
+        DoctorSlot slot = doctorSlotRepository.findByDoctorSlot_Id(slotId)
+                .orElseThrow(() -> new RuntimeException("Doctor slot is not found"));
+        Long ownerDoctorId = slot.getDoctor() != null
+                ? slot.getDoctor().getDoctor_id()
+                : slot.getDoctor_id();
+        if (ownerDoctorId == null || !ownerDoctorId.equals(currentDoctorId)) {
+            throw new org.springframework.security.access.AccessDeniedException(
+                    "Bạn không có quyền thao tác trên khung giờ của bác sĩ khác");
+        }
+    }
+
     public DoctorSlot deleteDoctorSlot(Long doctorSlotId) {
         log.info("Deleting doctor slot ID: {}", doctorSlotId);
         DoctorSlot deleteDoctorSlot = doctorSlotRepository.findByDoctorSlot_Id(doctorSlotId)
@@ -196,7 +211,12 @@ public class DoctorSlotsService {
         }
         List<DoctorSlot> candidates = doctorSlotRepository.findAvailableSlotsByDateAndStartTime(date, startTime);
         for (DoctorSlot candidate : candidates) {
-            if (matchesSpecialty(candidate.getDoctor(), specialty)) {
+            Doctor candidateDoc = candidate.getDoctor();
+            if (candidateDoc == null || !candidateDoc.isActive()
+                    || !DoctorService.isAllowedSpecialty(candidateDoc.getSpecialty())) {
+                continue;
+            }
+            if (matchesSpecialty(candidateDoc, specialty)) {
                 int updated = doctorSlotRepository.occupySlotAtomically(candidate.getDoctorSlot_Id());
                 if (updated > 0) {
                     return doctorSlotRepository.findByDoctorSlot_Id(candidate.getDoctorSlot_Id());

@@ -190,6 +190,7 @@ export const doctorApi = {
       otp: Number(data.otp),
     }),
   logout: (username) => createClient().post('/api/doctor/logout', { username }),
+  getMe: () => createClient().get('/api/doctor/me'),
   getAll: () => createClient().get('/api/doctor/list'),
   getSlots: (username) =>
     createClient().get(`/api/doctor/${encodeURIComponent(username)}/slots`),

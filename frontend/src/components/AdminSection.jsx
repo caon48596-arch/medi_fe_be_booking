@@ -2,17 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { RefreshCw, Plus, Lock, Unlock, Trash2, Edit3, X } from 'lucide-react';
 import { adminApi } from '../services/api';
 
-const SPECIALTY_OPTIONS = [
-  'Khoa Tim Mạch',
-  'Khoa Nhi & Tiêm Chủng',
-  'Khoa Nội Tiết & Tiểu Đường',
-  'Khoa Thận & Tiết Niệu',
-  'Khoa Ngoại Tổng Quát',
-  'Khoa Thần Kinh',
-  'Khoa Tai Mũi Họng',
-  'Khoa Mắt',
-  'Đa khoa',
-];
+const SPECIALTY_OPTIONS = ['Nội tổng quát', 'Nhi'];
 
 const STATUS_FILTERS = [
   { value: 'ALL', label: 'Tất cả trạng thái' },
@@ -48,7 +38,7 @@ export default function AdminSection({ currentUser, showToast }) {
     username: '',
     email: '',
     password: '',
-    specialty: 'Khoa Tim Mạch',
+    specialty: 'Nội tổng quát',
     room_number: '',
     price: '',
   });
@@ -96,7 +86,7 @@ export default function AdminSection({ currentUser, showToast }) {
       username: '',
       email: '',
       password: '',
-      specialty: 'Khoa Tim Mạch',
+      specialty: 'Nội tổng quát',
       room_number: '',
       price: '',
     });
@@ -109,7 +99,7 @@ export default function AdminSection({ currentUser, showToast }) {
       username: doc.username || '',
       email: doc.email || '',
       password: '',
-      specialty: doc.specialty || 'Đa khoa',
+      specialty: SPECIALTY_OPTIONS.includes(doc.specialty) ? doc.specialty : 'Nội tổng quát',
       room_number: doc.room_number || '',
       price: doc.price != null ? String(doc.price) : '',
     });
@@ -142,7 +132,7 @@ export default function AdminSection({ currentUser, showToast }) {
           confirmPassword: doctorForm.password,
           specialty: doctorForm.specialty,
           room_number: doctorForm.room_number.trim() || null,
-          price: doctorForm.price ? Number(doctorForm.price) : 200000,
+          price: doctorForm.price ? Number(doctorForm.price) : null,
         });
         showToast?.('Thêm bác sĩ mới thành công.');
       }
@@ -297,11 +287,18 @@ export default function AdminSection({ currentUser, showToast }) {
                         <div><strong>BS. {doc.username}</strong></div>
                         <div className="td-muted">{doc.email || '--'}</div>
                       </td>
-                      <td>{doc.specialty || '--'}</td>
+                      <td>
+                        <span>{doc.specialty || '--'}</span>
+                        {doc.specialty && !SPECIALTY_OPTIONS.includes(doc.specialty) && (
+                          <span className="badge badge-empty" style={{ marginLeft: '6px' }}>
+                            Khoa cũ (đang ẩn)
+                          </span>
+                        )}
+                      </td>
                       <td>
                         <div>Phòng: {doc.room_number || '--'}</div>
                         <div className="td-muted">
-                          {doc.price != null ? `${Number(doc.price).toLocaleString('vi-VN')} đ` : '--'}
+                          {doc.price != null ? `${Number(doc.price).toLocaleString('vi-VN')} đ` : 'Liên hệ'}
                         </div>
                       </td>
                       <td>
@@ -536,6 +533,11 @@ export default function AdminSection({ currentUser, showToast }) {
                     <option key={spec} value={spec}>{spec}</option>
                   ))}
                 </select>
+                {editingDoctor && !SPECIALTY_OPTIONS.includes(editingDoctor.specialty) && (
+                  <div className="td-muted">
+                    Khoa hiện tại trong CSDL: <strong>{editingDoctor.specialty || 'Chưa gán'}</strong>. Chọn 1 trong 2 khoa (Nội tổng quát / Nhi) để hiển thị lại bác sĩ khi đặt lịch.
+                  </div>
+                )}
               </div>
 
               <div className="form-grid-2">
@@ -558,7 +560,7 @@ export default function AdminSection({ currentUser, showToast }) {
                     className="form-control"
                     value={doctorForm.price}
                     onChange={(e) => setDoctorForm({ ...doctorForm, price: e.target.value })}
-                    placeholder="200000"
+                    placeholder="Để trống nếu liên hệ"
                   />
                 </div>
               </div>

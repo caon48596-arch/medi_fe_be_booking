@@ -14,7 +14,7 @@ function getInitialUser() {
   const savedRole = localStorage.getItem('EMEDICAL_ROLE');
   if (
     !savedUser ||
-    (savedRole !== 'ROLE_DOCTOR' && savedRole !== 'ROLE_ADMIN')
+    (savedRole !== 'ROLE_USER' && savedRole !== 'ROLE_DOCTOR' && savedRole !== 'ROLE_ADMIN')
   ) {
     return { user: null, role: null };
   }
@@ -27,7 +27,9 @@ export default function App() {
   const [currentRole, setCurrentRole] = useState(initial.role);
   const [currentView, setCurrentView] = useState(() => {
     if (!initial.user) return 'home';
-    return initial.role === 'ROLE_ADMIN' ? 'admin' : 'doctor';
+    if (initial.role === 'ROLE_ADMIN') return 'admin';
+    if (initial.role === 'ROLE_DOCTOR') return 'doctor';
+    return 'home';
   });
   const [authResetSignal, setAuthResetSignal] = useState(0);
 
@@ -78,13 +80,24 @@ export default function App() {
   };
 
   const handleLoginSuccess = (username, role) => {
-    const normalizedRole = role === 'ROLE_ADMIN' ? 'ROLE_ADMIN' : 'ROLE_DOCTOR';
+    const normalizedRole =
+      role === 'ROLE_ADMIN'
+        ? 'ROLE_ADMIN'
+        : role === 'ROLE_DOCTOR'
+        ? 'ROLE_DOCTOR'
+        : 'ROLE_USER';
     setCurrentUser(username);
     setCurrentRole(normalizedRole);
     localStorage.setItem('EMEDICAL_USER', username);
     localStorage.setItem('EMEDICAL_ROLE', normalizedRole);
 
-    setCurrentView(normalizedRole === 'ROLE_ADMIN' ? 'admin' : 'doctor');
+    if (normalizedRole === 'ROLE_ADMIN') {
+      setCurrentView('admin');
+    } else if (normalizedRole === 'ROLE_DOCTOR') {
+      setCurrentView('doctor');
+    } else {
+      setCurrentView('patient-booking');
+    }
   };
 
   const handleLogout = async () => {

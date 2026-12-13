@@ -133,14 +133,14 @@ public class AuthOtpAndHospitalTest {
         docRequest.setPassword("doctorPass123");
         docRequest.setConfirmPassword("doctorPass123");
         docRequest.setEmail("bs_timmach@hospital.vn");
-        docRequest.setSpecialty("Khoa Tim Mạch");
+        docRequest.setSpecialty("Nội tổng quát");
         docRequest.setRoom_number("Phòng 205 - Khu B");
         docRequest.setPrice(300000);
 
         Doctor registeredDoc = doctorService.register(docRequest);
         assertNotNull(registeredDoc.getDoctor_id());
         assertTrue(registeredDoc.isActive());
-        assertEquals("Khoa Tim Mạch", registeredDoc.getSpecialty());
+        assertEquals("Nội tổng quát", registeredDoc.getSpecialty());
         assertEquals("Phòng 205 - Khu B", registeredDoc.getRoom_number());
 
         // 2. Bác sĩ đăng nhập Bước 1: Kiểm tra mật khẩu & sinh mã OTP
@@ -179,7 +179,7 @@ public class AuthOtpAndHospitalTest {
         docRequest.setPassword("pass123");
         docRequest.setConfirmPassword("pass123");
         docRequest.setEmail("bs_nhi@hospital.vn");
-        docRequest.setSpecialty("Khoa Nhi & Tiêm Chủng");
+        docRequest.setSpecialty("Nhi");
         Doctor doc = doctorService.register(docRequest);
 
         // Tạo bệnh nhân
@@ -200,11 +200,11 @@ public class AuthOtpAndHospitalTest {
         slotDto.setEndShift(LocalTime.of(10, 0));
         doctorSlotsService.createDoctorSlots(slotDto);
 
-        // Đặt lịch khám nội bộ tại Bệnh viện MediSession
+        // Đặt lịch khám nội bộ tại Phòng khám Đa khoa An Tâm
         BookingRequest bookingReq = new BookingRequest();
         bookingReq.setUsername("me_be_bong");
         bookingReq.setDoctorId(doc.getDoctor_id());
-        bookingReq.setSpecialty("Khoa Nhi & Tiêm Chủng");
+        bookingReq.setSpecialty("Nhi");
         bookingReq.setDate(tomorrow);
         bookingReq.setStartTime("09:00:00");
         bookingReq.setReason("Bé bị sốt nhẹ và cần tiêm mũi nhắc lại");
@@ -223,7 +223,7 @@ public class AuthOtpAndHospitalTest {
         docRequest.setPassword("pass123");
         docRequest.setConfirmPassword("pass123");
         docRequest.setEmail("bs_hourly@hospital.vn");
-        docRequest.setSpecialty("Khoa Nội Tổng Quát");
+        docRequest.setSpecialty("Nội tổng quát");
         Doctor doc = doctorService.register(docRequest);
 
         RegisterRequest userReq = new RegisterRequest();
@@ -254,7 +254,7 @@ public class AuthOtpAndHospitalTest {
         // Bệnh nhân đặt theo chuyên khoa, ngày, giờ (không chọn bác sĩ) -> PENDING
         BookingRequest bookingReq = new BookingRequest();
         bookingReq.setUsername("patient_hourly");
-        bookingReq.setSpecialty("Khoa Nội Tổng Quát");
+        bookingReq.setSpecialty("Nội tổng quát");
         bookingReq.setDate(tomorrow);
         bookingReq.setStartTime("08:00");
         bookingReq.setReason("Khám tổng quát");

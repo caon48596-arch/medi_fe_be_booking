@@ -79,7 +79,7 @@ export default function AuthPage({
         return;
       }
 
-      const resolvedRole = res.data?.roles?.[0] || 'ROLE_DOCTOR';
+      const resolvedRole = res.data?.roles?.[0] || 'ROLE_USER';
       onLoginSuccess(res.data?.username || trimmedId, resolvedRole);
     } catch (err) {
       setErrorMsg(err.message || 'Thông tin đăng nhập không hợp lệ.');
@@ -158,7 +158,7 @@ export default function AuthPage({
         otp: Number(otpCode),
       });
 
-      const resolvedRole = res.data?.roles?.[0] || 'ROLE_DOCTOR';
+      const resolvedRole = res.data?.roles?.[0] || 'ROLE_USER';
       showToast?.('Xác thực OTP thành công.');
       onLoginSuccess(res.data?.username || targetUser, resolvedRole);
     } catch (err) {

@@ -8,14 +8,11 @@ import {
 } from '../services/api';
 
 const SYMPTOM_CHIPS = [
-  { id: 'fever-cough', label: 'Sốt / Ho / Đau họng', keywords: ['tai mũi họng', 'hô hấp', 'nội'] },
-  { id: 'headache', label: 'Đau đầu / Chóng mặt', keywords: ['thần kinh', 'nội'] },
-  { id: 'chest-bp', label: 'Đau ngực / Huyết áp', keywords: ['tim mạch'] },
-  { id: 'stomach', label: 'Đau bụng / Tiêu hóa', keywords: ['nội', 'tiêu hóa', 'tổng quát'] },
-  { id: 'pediatric', label: 'Khám nhi', keywords: ['nhi'] },
-  { id: 'ortho', label: 'Cơ xương khớp', keywords: ['ngoại', 'xương khớp', 'chấn thương'] },
-  { id: 'eye', label: 'Mắt / Thị lực', keywords: ['mắt'] },
-  { id: 'general', label: 'Khám tổng quát', keywords: ['tổng quát', 'nội tiết', 'nội'] },
+  { id: 'bp', label: 'Đau đầu / Chóng mặt / Hồi hộp', keywords: ['nội tổng quát'] },
+  { id: 'diabetes', label: 'Khát nhiều / Tiểu nhiều / Mệt / Sụt cân', keywords: ['nội tổng quát'] },
+  { id: 'gastric', label: 'Đau thượng vị / Ợ chua / Buồn nôn', keywords: ['nội tổng quát'] },
+  { id: 'respiratory', label: 'Ho / Có đờm / Sốt / Đau họng', keywords: ['nội tổng quát'] },
+  { id: 'pediatric', label: 'Triệu chứng ở trẻ em (Khám Nhi)', keywords: ['nhi'] },
 ];
 
 const RECENT_APPOINTMENTS_KEY = 'EMEDICAL_RECENT_APPOINTMENTS';
@@ -48,15 +45,14 @@ const loadRecentAppointments = () => {
 };
 
 const DEFAULT_SPECIALTIES = [
-  'Khoa Tim Mạch',
-  'Khoa Nhi & Tiêm Chủng',
-  'Khoa Nội Tiết & Tiểu Đường',
-  'Khoa Thận & Tiết Niệu',
-  'Khoa Ngoại Tổng Quát',
-  'Khoa Thần Kinh',
-  'Khoa Tai Mũi Họng',
-  'Khoa Mắt',
+  'Nội tổng quát',
+  'Nhi',
 ];
+
+const isAllowedSpecialty = (specialty) => {
+  const s = (specialty || '').trim().toLowerCase();
+  return s === 'nội tổng quát' || s === 'nhi';
+};
 
 const getTodayISO = () => {
   const now = new Date();
@@ -139,7 +135,8 @@ export default function UserSection({
         doctorApi.getAll(),
         slotApi.read(),
       ]);
-      setDoctors(Array.isArray(docsRes.data) ? docsRes.data : []);
+      const rawDocs = Array.isArray(docsRes.data) ? docsRes.data : [];
+      setDoctors(rawDocs.filter((doc) => isAllowedSpecialty(doc.specialty)));
       setDbSlots(Array.isArray(slotsRes.data) ? slotsRes.data : []);
     } catch (err) {
       showToast?.(err.message || 'Không tải được khung giờ khám.', 'error');
@@ -170,15 +167,7 @@ export default function UserSection({
     return map;
   }, [doctors]);
 
-  const specialtyOptions = useMemo(() => {
-    const set = new Set(DEFAULT_SPECIALTIES);
-    doctors.forEach((doc) => {
-      if (doc.specialty && doc.specialty.trim()) {
-        set.add(doc.specialty.trim());
-      }
-    });
-    return Array.from(set);
-  }, [doctors]);
+  const specialtyOptions = DEFAULT_SPECIALTIES;
 
   const handleSpecialtyChange = (nextSpec) => {
     setSelectedSpecialty(nextSpec);
@@ -213,7 +202,8 @@ export default function UserSection({
       const docObj =
         slot.doctor ||
         (slot.doctor_id != null ? doctorMap.get(Number(slot.doctor_id)) : null);
-      return matchesSpecialty(docObj?.specialty, selectedSpecialty);
+      if (!docObj || !isAllowedSpecialty(docObj.specialty)) return false;
+      return matchesSpecialty(docObj.specialty, selectedSpecialty);
     });
 
     const groups = new Map();

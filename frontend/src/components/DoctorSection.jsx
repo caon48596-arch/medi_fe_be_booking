@@ -81,6 +81,16 @@ export default function DoctorSection({ currentUser, showToast }) {
 
   const resolveDoctor = async () => {
     try {
+      const meRes = await doctorApi.getMe();
+      if (meRes?.data?.doctor_id) {
+        setDoctorInfo(meRes.data);
+        setDoctorId(String(meRes.data.doctor_id));
+        return;
+      }
+    } catch {
+      // Fallback sang danh sách bác sĩ công khai nếu cần
+    }
+    try {
       const res = await doctorApi.getAll();
       const list = Array.isArray(res.data) ? res.data : [];
       const matched = list.find(
@@ -169,6 +179,14 @@ export default function DoctorSection({ currentUser, showToast }) {
 
   const findExistingRecord = (app) => {
     if (!medicalRecords.length) return null;
+    if (app.appoinments_id != null) {
+      const exactByAppId = medicalRecords.find(
+        (rec) =>
+          (rec.appointmentId != null && Number(rec.appointmentId) === Number(app.appoinments_id)) ||
+          (rec.appoinmentId != null && Number(rec.appoinmentId) === Number(app.appoinments_id))
+      );
+      if (exactByAppId) return exactByAppId;
+    }
     const appPatientId = app.patient_id || app.user?.user_id;
     const appPatientName = (app.patientName || app.user?.username || '').toLowerCase();
     const appReason = (app.reason || '').trim().toLowerCase();
@@ -309,6 +327,8 @@ export default function DoctorSection({ currentUser, showToast }) {
         examTarget.patientName || examTarget.user?.username || 'Bệnh nhân';
 
       const payload = {
+        appointmentId: examTarget.appoinments_id,
+        appoinmentId: examTarget.appoinments_id,
         patient_id: patientId ? Number(patientId) : null,
         username: patientUsername,
         doctorId: doctorId ? Number(doctorId) : null,

@@ -15,27 +15,11 @@ import { HOSPITAL_NAME } from './Navbar';
 const SPECIALTIES = [
   {
     name: 'Nội tổng quát',
-    desc: 'Khám sức khỏe định kỳ, tầm soát bệnh lý nội khoa và tư vấn điều trị.',
+    desc: 'Khám, theo dõi huyết áp, đường huyết, hô hấp, tiêu hóa và tư vấn tái khám cho người lớn.',
   },
   {
-    name: 'Tim mạch',
-    desc: 'Theo dõi huyết áp, rối loạn nhịp tim và chăm sóc sức khỏe tim mạch.',
-  },
-  {
-    name: 'Nhi khoa',
-    desc: 'Khám và tư vấn dinh dưỡng, hô hấp, tiêu hóa cho trẻ em.',
-  },
-  {
-    name: 'Tai Mũi Họng',
-    desc: 'Điều trị viêm xoang, viêm họng, ù tai và các bệnh lý hô hấp trên.',
-  },
-  {
-    name: 'Da liễu',
-    desc: 'Khám các vấn đề về da, dị ứng, viêm da cơ địa an toàn, nhẹ nhàng.',
-  },
-  {
-    name: 'Cơ xương khớp',
-    desc: 'Thăm khám đau nhức xương khớp, thoái hóa và phục hồi vận động.',
+    name: 'Nhi',
+    desc: 'Khám và chăm sóc sức khỏe trẻ em, theo dõi cân nặng, dị ứng và lịch tiêm chủng.',
   },
 ];
 
@@ -73,8 +57,8 @@ export default function ClinicHomePage({ onBookNow, onLookup }) {
           </h1>
 
           <p className="clinic-hero-desc">
-            <strong>Phòng khám Đa khoa MediSession</strong> cung cấp dịch vụ thăm
-            khám đa chuyên khoa với quy trình rõ ràng, chữ lớn dễ đọc, thân thiện
+            <strong>{HOSPITAL_NAME}</strong> cung cấp dịch vụ thăm
+            khám 2 chuyên khoa trọng tâm (Nội tổng quát và Nhi) với quy trình rõ ràng, chữ lớn dễ đọc, thân thiện
             với người lớn tuổi và không cần tạo tài khoản khi đặt lịch.
           </p>
 
@@ -102,7 +86,7 @@ export default function ClinicHomePage({ onBookNow, onLookup }) {
         <div className="clinic-hero-media">
           <img
             src={clinicHero}
-            alt="Không gian Phòng khám Đa khoa MediSession"
+            alt={`Không gian ${HOSPITAL_NAME}`}
             className="clinic-hero-img"
           />
         </div>

@@ -69,6 +69,7 @@ public class AppoinmentService {
         LocalDate slotDate = resolveSlotDate(doctorSlot);
         validateNotInPast(slotDate, doctorSlot.getStartTime());
         Doctor doctor = doctorSlot.getDoctor();
+        validateDoctorAllowedForNewBooking(doctor);
 
         Appoinment appoinment = Appoinment.builder()
                 .user(user)
@@ -115,6 +116,7 @@ public class AppoinmentService {
         }
 
         Doctor doctor = resolveDoctorForBooking(bookingRequest, doctorSlot);
+        validateDoctorAllowedForNewBooking(doctor);
         LocalTime startTime = resolveStartTime(bookingRequest, doctorSlot);
         LocalDate date = resolveBookingDate(bookingRequest, doctorSlot);
         validateNotInPast(date, startTime);
@@ -208,6 +210,7 @@ public class AppoinmentService {
         }
 
         DoctorSlot newSlot = doctorSlotsService.occupySlot(newSlotId);
+        validateDoctorAllowedForNewBooking(newSlot.getDoctor());
         LocalDate newSlotDate = resolveSlotDate(newSlot);
         validateNotInPast(newSlotDate, newSlot.getStartTime());
 
@@ -380,6 +383,7 @@ public class AppoinmentService {
         if (appoinmentRequestDTO.getSlotId() != null
                 && !appoinmentRequestDTO.getSlotId().equals(existingAppointment.getDoctorSlot_id())) {
             DoctorSlot newSlot = doctorSlotsService.occupySlot(appoinmentRequestDTO.getSlotId());
+            validateDoctorAllowedForNewBooking(newSlot.getDoctor());
             LocalDate newSlotDate = resolveSlotDate(newSlot);
             validateNotInPast(newSlotDate, newSlot.getStartTime());
             doctorSlotsService.releaseSlot(existingAppointment.getDoctorSlot());
@@ -542,6 +546,13 @@ public class AppoinmentService {
 
         if (!isOwner && !isAssignedDoctor) {
             throw new AccessDeniedException("Bạn không có quyền truy cập hoặc thao tác trên lịch hẹn này");
+        }
+    }
+
+    private void validateDoctorAllowedForNewBooking(Doctor doctor) {
+        if (doctor != null && (!doctor.isActive() || !DoctorService.isAllowedSpecialty(doctor.getSpecialty()))) {
+            throw new RuntimeException(
+                    "Bác sĩ thuộc chuyên khoa tạm ngưng tiếp nhận đặt lịch mới. Vui lòng chọn khoa Nội tổng quát hoặc Nhi.");
         }
     }
 

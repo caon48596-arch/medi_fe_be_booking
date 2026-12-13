@@ -1,7 +1,7 @@
 import React from 'react';
 import { Cross, LogIn, LogOut, User } from 'lucide-react';
 
-export const HOSPITAL_NAME = 'Phòng khám Đa khoa MediSession';
+export const HOSPITAL_NAME = 'Phòng khám Đa khoa An Tâm';
 
 export default function Navbar({
   currentView,
@@ -69,7 +69,7 @@ export default function Navbar({
                 >
                   Quản trị hệ thống
                 </button>
-              ) : (
+              ) : currentRole === 'ROLE_DOCTOR' ? (
                 <button
                   type="button"
                   className={`nav-tab-btn ${currentView === 'doctor' ? 'active' : ''}`}
@@ -77,6 +77,30 @@ export default function Navbar({
                 >
                   Slot bác sĩ
                 </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className={`nav-tab-btn ${currentView === 'home' ? 'active' : ''}`}
+                    onClick={() => onNavigate('home')}
+                  >
+                    Trang chủ
+                  </button>
+                  <button
+                    type="button"
+                    className={`nav-tab-btn ${currentView === 'patient-booking' ? 'active' : ''}`}
+                    onClick={() => onNavigate('patient-booking')}
+                  >
+                    Đặt lịch khám
+                  </button>
+                  <button
+                    type="button"
+                    className={`nav-tab-btn ${currentView === 'patient-lookup' ? 'active' : ''}`}
+                    onClick={() => onNavigate('patient-lookup')}
+                  >
+                    Tra cứu lịch hẹn
+                  </button>
+                </>
               )}
 
               <div className="nav-user-chip" title={currentUser}>
@@ -84,7 +108,9 @@ export default function Navbar({
                 <span>
                   {currentRole === 'ROLE_ADMIN'
                     ? `Admin · ${currentUser}`
-                    : `BS. ${currentUser}`}
+                    : currentRole === 'ROLE_DOCTOR'
+                    ? `BS. ${currentUser}`
+                    : `BN. ${currentUser}`}
                 </span>
               </div>
 

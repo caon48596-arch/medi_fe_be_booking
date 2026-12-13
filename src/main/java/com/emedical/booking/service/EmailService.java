@@ -29,7 +29,7 @@ import lombok.extern.slf4j.Slf4j;
 @Service
 public class EmailService implements OtpNotificationSender {
 
-    private static final String DEFAULT_FROM_NAME = "Phòng khám Đa khoa MediSession";
+    private static final String DEFAULT_FROM_NAME = "Phòng khám Đa khoa An Tâm";
     private static final Set<String> PLACEHOLDER_VALUES = Set.of(
             "your_email@gmail.com",
             "your-email@gmail.com",

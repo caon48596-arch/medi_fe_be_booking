@@ -49,9 +49,18 @@ public class DoctorController {
 
     @GetMapping({"/list", "/all"})
     public ResponseEntity<ResponseDTO<List<Doctor>>> getAllDoctors() {
-        List<Doctor> doctors = doctorService.getAllDoctors();
+        List<Doctor> doctors = doctorService.getPublicActiveDoctors();
         return ResponseEntity.ok(
                 new ResponseDTO<>(true, "Lấy danh sách bác sĩ nội bộ thành công", doctors));
+    }
+
+    @GetMapping("/me")
+    public ResponseEntity<ResponseDTO<Doctor>> getCurrentDoctor(Authentication authentication) {
+        if (authentication == null || !authentication.isAuthenticated()) {
+            throw new AccessDeniedException("Vui lòng đăng nhập để tiếp tục");
+        }
+        Doctor doctor = doctorService.getByUsername(authentication.getName());
+        return ResponseEntity.ok(new ResponseDTO<>(true, "Lấy thông tin bác sĩ thành công", doctor));
     }
 
     @PostMapping("/register")

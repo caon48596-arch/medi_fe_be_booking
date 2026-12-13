@@ -87,6 +87,7 @@ public class DataInitializer implements CommandLineRunner {
 
         ensureSlotReuseConstraintRemoved();
         ensurePhoneColumnsVarchar();
+        ensureDoctorPriceNullable();
     }
 
     /**
@@ -149,6 +150,31 @@ public class DataInitializer implements CommandLineRunner {
             }
         } catch (Exception e) {
             log.warn("Không thể chuyển đổi kiểu cột phone sang varchar(20): {}", e.getMessage());
+        }
+    }
+
+    private void ensureDoctorPriceNullable() {
+        try (Connection conn = dataSource.getConnection()) {
+            String product = conn.getMetaData().getDatabaseProductName();
+            if (product != null && product.toLowerCase().contains("postgresql")) {
+                jdbcTemplate.execute("""
+                        DO $$
+                        BEGIN
+                            IF EXISTS (
+                                SELECT 1
+                                FROM information_schema.columns
+                                WHERE table_schema = current_schema()
+                                  AND table_name = 'doctors'
+                                  AND column_name = 'price'
+                                  AND is_nullable = 'NO'
+                            ) THEN
+                                ALTER TABLE doctors ALTER COLUMN price DROP NOT NULL;
+                            END IF;
+                        END $$;
+                        """);
+            }
+        } catch (Exception e) {
+            log.warn("Không thể cập nhật nullable cho cột doctors.price: {}", e.getMessage());
         }
     }
 }

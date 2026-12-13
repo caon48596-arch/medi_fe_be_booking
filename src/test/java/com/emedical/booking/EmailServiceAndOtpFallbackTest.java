@@ -61,7 +61,7 @@ class EmailServiceAndOtpFallbackTest {
         ReflectionTestUtils.setField(service, "smtpAuth", true);
         ReflectionTestUtils.setField(service, "smtpStarttls", true);
         ReflectionTestUtils.setField(service, "mailFrom", mailFrom);
-        ReflectionTestUtils.setField(service, "mailFromName", "Phòng khám Đa khoa MediSession");
+        ReflectionTestUtils.setField(service, "mailFromName", "Phòng khám Đa khoa An Tâm");
         return service;
     }
 
@@ -117,9 +117,9 @@ class EmailServiceAndOtpFallbackTest {
                 true,
                 true,
                 "smtp.gmail.com",
-                "clinic@medisession.vn",
+                "clinic@antam.vn",
                 "app-password-1234",
-                "clinic@medisession.vn");
+                "clinic@antam.vn");
 
         assertTrue(service.isMailConfigured());
         OtpService otpService = createOtpService(service);
@@ -131,7 +131,7 @@ class EmailServiceAndOtpFallbackTest {
         ArgumentCaptor<MimeMessage> captor = ArgumentCaptor.forClass(MimeMessage.class);
         verify(mailSender, times(1)).send(captor.capture());
         MimeMessage msg = captor.getValue();
-        assertEquals("Mã OTP xác nhận đăng nhập - Phòng khám Đa khoa MediSession", msg.getSubject());
+        assertEquals("Mã OTP xác nhận đăng nhập - Phòng khám Đa khoa An Tâm", msg.getSubject());
         assertTrue(msg.getContent().toString().contains(String.valueOf(otp)));
     }
 
@@ -145,9 +145,9 @@ class EmailServiceAndOtpFallbackTest {
                 true,
                 true,
                 "smtp.gmail.com",
-                "clinic@medisession.vn",
+                "clinic@antam.vn",
                 "invalid-app-password",
-                "clinic@medisession.vn");
+                "clinic@antam.vn");
 
         OtpService otpService = createOtpService(service);
         int otp = otpService.issueLoginOtp(
@@ -178,9 +178,9 @@ class EmailServiceAndOtpFallbackTest {
                 true,
                 false,
                 "smtp.gmail.com",
-                "clinic@medisession.vn",
+                "clinic@antam.vn",
                 "bad-password",
-                "clinic@medisession.vn");
+                "clinic@antam.vn");
 
         boolean delivered = service.sendLoginOtpWithStatus("lyhongcamnhung07@gmail.com", 123456, "Bệnh nhân");
         assertFalse(delivered);
@@ -195,9 +195,9 @@ class EmailServiceAndOtpFallbackTest {
                 true,
                 true,
                 "smtp.gmail.com",
-                "clinic@medisession.vn",
+                "clinic@antam.vn",
                 "app-password-1234",
-                "clinic@medisession.vn");
+                "clinic@antam.vn");
 
         emailService.sendAppointmentConfirmationAsync(
                 101L,
@@ -245,9 +245,9 @@ class EmailServiceAndOtpFallbackTest {
                 false,
                 true,
                 "smtp.gmail.com",
-                "clinic@medisession.vn",
+                "clinic@antam.vn",
                 "app-password",
-                "clinic@medisession.vn");
+                "clinic@antam.vn");
 
         StringRedisTemplate brokenRedis = mock(StringRedisTemplate.class);
         ValueOperations<String, String> valueOps = mock(ValueOperations.class);
@@ -277,9 +277,9 @@ class EmailServiceAndOtpFallbackTest {
                 false,
                 true,
                 "smtp.gmail.com",
-                "clinic@medisession.vn",
+                "clinic@antam.vn",
                 "app-password",
-                "clinic@medisession.vn");
+                "clinic@antam.vn");
 
         OtpService otpService = createOtpService(emailService);
 

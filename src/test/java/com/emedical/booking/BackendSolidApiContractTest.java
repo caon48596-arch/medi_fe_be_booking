@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.LocalDate;
+import java.time.LocalTime;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -16,8 +17,13 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpSession;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+
+import com.emedical.booking.entity.Doctor;
+import com.emedical.booking.entity.DoctorSlot;
+import com.emedical.booking.entity.User;
 
 import com.emedical.booking.repository.AppoinmentRepository;
 import com.emedical.booking.repository.DoctorRepository;
@@ -64,6 +70,9 @@ class BackendSolidApiContractTest {
 
     @Autowired
     private OtpService otpService;
+
+    @Autowired
+    private PasswordEncoder passwordEncoder;
 
     @BeforeEach
     void cleanDb() {
@@ -141,7 +150,7 @@ class BackendSolidApiContractTest {
                                   "email": "doc1@hospital.vn",
                                   "password": "docpass",
                                   "confirmPassword": "docpass",
-                                  "specialty": "Khoa Tim Mạch",
+                                  "specialty": "Nội tổng quát",
                                   "room_number": "P.201",
                                   "price": 300000
                                 }
@@ -161,7 +170,7 @@ class BackendSolidApiContractTest {
                                   "email": "doc2@hospital.vn",
                                   "password": "docpass",
                                   "confirmPassword": "docpass",
-                                  "specialty": "Khoa Tim Mạch",
+                                  "specialty": "Nội tổng quát",
                                   "room_number": "P.202",
                                   "price": 300000
                                 }
@@ -222,8 +231,31 @@ class BackendSolidApiContractTest {
                 ? doc1SlotNode.get("doctorSlot_Id").asLong()
                 : doc1SlotNode.get("DoctorSlot_Id").asLong();
 
+        // Login doc_backup before creating doc2's slots (doctor can only manage own slots)
+        mockMvc.perform(post("/doctor/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "username": "doc_backup",
+                                  "password": "docpass"
+                                }
+                                """))
+                .andExpect(status().isOk());
+        int doc2OtpEarly = doctorService.getLoginOtp("doc_backup");
+        MockHttpSession doc2Session = new MockHttpSession();
+        mockMvc.perform(post("/doctor/verify-login-otp")
+                        .session(doc2Session)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "username": "doc_backup",
+                                  "otp": %d
+                                }
+                                """.formatted(doc2OtpEarly)))
+                .andExpect(status().isOk());
+
         mockMvc.perform(post("/doctor-slots/create")
-                        .session(docSession)
+                        .session(doc2Session)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -236,6 +268,21 @@ class BackendSolidApiContractTest {
                                 """.formatted(doc2Id, today)))
                 .andExpect(status().isOk());
 
+        // Cross-doctor slot creation must be forbidden
+        mockMvc.perform(post("/doctor-slots/create")
+                        .session(docSession)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "doctorId": %d,
+                                  "workdate": "%s",
+                                  "startShift": "09:00:00",
+                                  "endShift": "09:30:00",
+                                  "durationMinutes": 30
+                                }
+                                """.formatted(doc2Id, today)))
+                .andExpect(status().isForbidden());
+
         // 5. Patient books slot (/user/booking) & verify double-booking prevention
         MvcResult bookingRes = mockMvc.perform(post("/user/booking")
                         .session(userSession)
@@ -243,11 +290,11 @@ class BackendSolidApiContractTest {
                         .content("""
                                 {
                                   "username": "fe_patient",
-                                  "specialty": "Khoa Tim Mạch",
+                                  "specialty": "Nội tổng quát",
                                   "date": "%s",
                                   "startTime": "08:00",
                                   "slotId": %d,
-                                  "reason": "Khám tim mạch định kỳ"
+                                  "reason": "Khám nội tổng quát định kỳ"
                                 }
                                 """.formatted(today, slot1Id)))
                 .andExpect(status().isOk())
@@ -290,7 +337,7 @@ class BackendSolidApiContractTest {
                         .content("""
                                 {
                                   "username": "fe_patient",
-                                  "specialty": "Khoa Tim Mạch",
+                                  "specialty": "Nội tổng quát",
                                   "date": "%s",
                                   "startTime": "08:00",
                                   "reason": "Tái khám cùng khung giờ sau khi bác sĩ khám xong"
@@ -327,29 +374,7 @@ class BackendSolidApiContractTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("CANCELLED"));
 
-        // 8. Medical Records CRUD (/medical-records/*) by doc_backup
-        mockMvc.perform(post("/doctor/login")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "username": "doc_backup",
-                                  "password": "docpass"
-                                }
-                                """))
-                .andExpect(status().isOk());
-        int doc2Otp = doctorService.getLoginOtp("doc_backup");
-        MockHttpSession doc2Session = new MockHttpSession();
-        mockMvc.perform(post("/doctor/verify-login-otp")
-                        .session(doc2Session)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "username": "doc_backup",
-                                  "otp": %d
-                                }
-                                """.formatted(doc2Otp)))
-                .andExpect(status().isOk());
-
+        // 8. Medical Records CRUD (/medical-records/*) by doc_backup (using existing doc2Session)
         MvcResult medCreateRes = mockMvc.perform(post("/medical-records/create")
                         .session(doc2Session)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -368,6 +393,7 @@ class BackendSolidApiContractTest {
                                 """.formatted(patientId, doc2Id, secondAppointmentId)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.medical_id").isNumber())
+                .andExpect(jsonPath("$.data.appointmentId").value(secondAppointmentId))
                 .andExpect(jsonPath("$.data.patientName").value("Bệnh Nhân FE"))
                 .andReturn();
         long medicalId = objectMapper.readTree(medCreateRes.getResponse().getContentAsString())
@@ -424,7 +450,7 @@ class BackendSolidApiContractTest {
                                   "email": "doc_resched@test.vn",
                                   "password": "docpass",
                                   "confirmPassword": "docpass",
-                                  "specialty": "Khoa Tim Mạch",
+                                  "specialty": "Nội tổng quát",
                                   "room_number": "P.203",
                                   "price": 300000
                                 }
@@ -483,7 +509,7 @@ class BackendSolidApiContractTest {
                                 {
                                   "patientName": "Khách Đổi Lịch",
                                   "phone": "0988777666",
-                                  "specialty": "Khoa Tim Mạch",
+                                  "specialty": "Nội tổng quát",
                                   "date": "%s",
                                   "startTime": "08:00",
                                   "slotId": %d,
@@ -516,5 +542,244 @@ class BackendSolidApiContractTest {
                 doctorSlotRepository.findByDoctorSlot_Id(slot1Id).orElseThrow().isBook());
         org.junit.jupiter.api.Assertions.assertTrue(
                 doctorSlotRepository.findByDoctorSlot_Id(slot2Id).orElseThrow().isBook());
+    }
+
+    @Test
+    void doctorSlotOwnership_BlocksCrossDoctorUpdateAndDelete_AndSpecialtyValidation() throws Exception {
+        mockMvc.perform(post("/doctor/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "username": "doc_invalid_spec",
+                                  "email": "invalid_spec@test.vn",
+                                  "password": "docpass",
+                                  "confirmPassword": "docpass",
+                                  "specialty": "Khoa Tim Mạch"
+                                }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false));
+
+        MvcResult docARes = mockMvc.perform(post("/doctor/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "username": "doc_owner_a",
+                                  "email": "owner_a@test.vn",
+                                  "password": "docpass",
+                                  "confirmPassword": "docpass",
+                                  "specialty": "Nhi"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.specialty").value("Nhi"))
+                .andExpect(jsonPath("$.data.price").doesNotExist())
+                .andReturn();
+        long docAId = objectMapper.readTree(docARes.getResponse().getContentAsString())
+                .path("data").path("doctor_id").asLong();
+
+        mockMvc.perform(post("/doctor/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "username": "doc_owner_b",
+                                  "email": "owner_b@test.vn",
+                                  "password": "docpass",
+                                  "confirmPassword": "docpass",
+                                  "specialty": "Nội tổng quát"
+                                }
+                                """))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/doctor/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "username": "doc_owner_a",
+                                  "password": "docpass"
+                                }
+                                """))
+                .andExpect(status().isOk());
+        int otpA = doctorService.getLoginOtp("doc_owner_a");
+        MockHttpSession sessionA = new MockHttpSession();
+        mockMvc.perform(post("/doctor/verify-login-otp")
+                        .session(sessionA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "username": "doc_owner_a",
+                                  "otp": %d
+                                }
+                                """.formatted(otpA)))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/doctor/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "username": "doc_owner_b",
+                                  "password": "docpass"
+                                }
+                                """))
+                .andExpect(status().isOk());
+        int otpB = doctorService.getLoginOtp("doc_owner_b");
+        MockHttpSession sessionB = new MockHttpSession();
+        mockMvc.perform(post("/doctor/verify-login-otp")
+                        .session(sessionB)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "username": "doc_owner_b",
+                                  "otp": %d
+                                }
+                                """.formatted(otpB)))
+                .andExpect(status().isOk());
+
+        LocalDate tomorrow = LocalDate.now(AppoinmentService.CLINIC_ZONE).plusDays(1);
+        MvcResult slotRes = mockMvc.perform(post("/doctor-slots/create")
+                        .session(sessionA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "doctorId": %d,
+                                  "workdate": "%s",
+                                  "startShift": "08:00",
+                                  "endShift": "09:00",
+                                  "durationMinutes": 60
+                                }
+                                """.formatted(docAId, tomorrow)))
+                .andExpect(status().isOk())
+                .andReturn();
+        long slotAId = objectMapper.readTree(slotRes.getResponse().getContentAsString())
+                .path("data").get(0).path("doctorSlot_Id").asLong();
+
+        mockMvc.perform(put("/doctor-slots/update")
+                        .session(sessionB)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "doctorSlotId": %d,
+                                  "startShift": "08:15",
+                                  "endShift": "09:00"
+                                }
+                                """.formatted(slotAId)))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(delete("/doctor-slots/delete/{id}", slotAId)
+                        .session(sessionB))
+                .andExpect(status().isForbidden());
+
+        // Legacy specialty doctor & slot preserved in DB, hidden from public API, blocked from new booking,
+        // while ADMIN can manage slots of any doctor
+        Doctor legacyDoc = doctorRepository.save(Doctor.builder()
+                .username("doc_legacy_cardio")
+                .email("legacy_cardio@test.vn")
+                .password(passwordEncoder.encode("docpass"))
+                .specialty("Khoa Tim Mạch")
+                .active(true)
+                .build());
+        DoctorSlot legacySlot = new DoctorSlot();
+        legacySlot.setDoctor(legacyDoc);
+        legacySlot.setWorkDate(tomorrow);
+        legacySlot.setDate(tomorrow);
+        legacySlot.setStartTime(LocalTime.of(10, 0));
+        legacySlot.setEndTime(LocalTime.of(11, 0));
+        legacySlot.setActive(true);
+        legacySlot.setBook(false);
+        legacySlot = doctorSlotRepository.save(legacySlot);
+
+        mockMvc.perform(get("/doctor/list"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[?(@.username=='doc_legacy_cardio')]").isEmpty())
+                .andExpect(jsonPath("$.data[?(@.username=='doc_owner_a')]").isNotEmpty());
+
+        mockMvc.perform(get("/doctor-slots/read"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[?(@.doctorSlot_Id==" + legacySlot.getDoctorSlot_Id() + ")]").isEmpty())
+                .andExpect(jsonPath("$.data[?(@.doctorSlot_Id==" + slotAId + ")]").isNotEmpty());
+
+        mockMvc.perform(post("/appointment/public/book")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "patientName": "Khách Khoa Cũ",
+                                  "phone": "0911222333",
+                                  "specialty": "Khoa Tim Mạch",
+                                  "date": "%s",
+                                  "startTime": "10:00",
+                                  "slotId": %d,
+                                  "reason": "Đặt vào khoa cũ"
+                                }
+                                """.formatted(tomorrow, legacySlot.getDoctorSlot_Id())))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false));
+
+        // Login as ADMIN and verify Admin sees legacy doctor & can manage any doctor's slots
+        userRepository.save(User.builder()
+                .username("admin_test")
+                .email("admin_test@antam.vn")
+                .password(passwordEncoder.encode("adminpass"))
+                .role("ROLE_ADMIN")
+                .active(true)
+                .build());
+        mockMvc.perform(post("/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "username": "admin_test",
+                                  "password": "adminpass"
+                                }
+                                """))
+                .andExpect(status().isOk());
+        int adminOtp = userService.getLoginOtp("admin_test");
+        MockHttpSession adminSession = new MockHttpSession();
+        mockMvc.perform(post("/auth/verify-login-otp")
+                        .session(adminSession)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "username": "admin_test",
+                                  "otp": %d
+                                }
+                                """.formatted(adminOtp)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.roles[0]").value("ROLE_ADMIN"));
+
+        mockMvc.perform(get("/admin/doctors").session(adminSession))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[?(@.username=='doc_legacy_cardio')]").isNotEmpty());
+
+        MvcResult adminSlotRes = mockMvc.perform(post("/doctor-slots/create")
+                        .session(adminSession)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "doctorId": %d,
+                                  "workdate": "%s",
+                                  "startShift": "14:00",
+                                  "endShift": "15:00",
+                                  "durationMinutes": 60
+                                }
+                                """.formatted(docAId, tomorrow)))
+                .andExpect(status().isOk())
+                .andReturn();
+        long adminCreatedSlotId = objectMapper.readTree(adminSlotRes.getResponse().getContentAsString())
+                .path("data").get(0).path("doctorSlot_Id").asLong();
+
+        mockMvc.perform(put("/doctor-slots/update")
+                        .session(adminSession)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "doctorSlotId": %d,
+                                  "startShift": "14:15",
+                                  "endShift": "15:00"
+                                }
+                                """.formatted(adminCreatedSlotId)))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(delete("/doctor-slots/delete/{id}", adminCreatedSlotId)
+                        .session(adminSession))
+                .andExpect(status().isOk());
     }
 }

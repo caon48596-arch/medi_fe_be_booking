@@ -271,6 +271,15 @@ button {
   background-color: var(--primary-soft);
 }
 
+.btn-danger {
+  background-color: #DC2626;
+  color: #FFFFFF;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background-color: #B91C1C;
+}
+
 .btn-danger-outline {
   background-color: var(--bg-surface);
   color: var(--danger);
@@ -954,6 +963,12 @@ textarea.form-control {
   color: var(--text-secondary);
 }
 
+.td-muted {
+  font-size: 13px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
 .actions-cell {
   display: flex;
   align-items: center;
@@ -1031,7 +1046,8 @@ textarea.form-control {
   padding: 16px;
 }
 
-.modal-box {
+.modal-box,
+.modal-card {
   width: 100%;
   max-width: 520px;
   background-color: var(--bg-surface);
@@ -1041,6 +1057,22 @@ textarea.form-control {
   padding: 24px;
   max-height: 90vh;
   overflow-y: auto;
+}
+
+.modal-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  color: var(--text-muted);
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.modal-close:hover {
+  background-color: var(--bg-subtle);
+  color: var(--text-main);
 }
 
 .modal-header {

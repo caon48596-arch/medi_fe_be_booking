@@ -3,7 +3,7 @@ import QRCode from 'qrcode';
 import { Calendar, CalendarPlus, Download, FileText, QrCode, Stethoscope, User } from 'lucide-react';
 import { HOSPITAL_NAME } from './Navbar';
 
-const CLINIC_LOCATION = 'Phòng khám Đa khoa MediSession, 215 Hồng Bàng, Phường 11, Quận 5, TP.HCM';
+const CLINIC_LOCATION = 'Phòng khám Đa khoa An Tâm, 215 Hồng Bàng, Phường 11, Quận 5, TP.HCM';
 
 function parseCalendarRange(rawDate, rawStartTime) {
   if (!rawDate) return null;
@@ -119,9 +119,9 @@ export default function AppointmentTicketCard({
     const icsContent = [
       'BEGIN:VCALENDAR',
       'VERSION:2.0',
-      'PRODID:-//MediSession//Clinic Booking//VI',
+      'PRODID:-//AnTamClinic//Clinic Booking//VI',
       'BEGIN:VEVENT',
-      `UID:appointment-${appointmentId}@medisession.local`,
+      `UID:appointment-${appointmentId}@antamclinic.local`,
       `DTSTAMP:${nowStamp}`,
       `DTSTART;TZID=Asia/Ho_Chi_Minh:${range.start}`,
       `DTEND;TZID=Asia/Ho_Chi_Minh:${range.end}`,

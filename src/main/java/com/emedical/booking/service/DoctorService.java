@@ -25,9 +25,9 @@ import lombok.extern.slf4j.Slf4j;
 @Transactional
 public class DoctorService {
 
-    private static final String DEFAULT_SPECIALTY = "Khoa Tim Mạch";
+    public static final List<String> ALLOWED_SPECIALTIES = List.of("Nội tổng quát", "Nhi");
+    private static final String DEFAULT_SPECIALTY = "Nội tổng quát";
     private static final String DEFAULT_ROOM = "Phòng 201 - Tầng 2";
-    private static final int DEFAULT_PRICE = 250000;
 
     private final DoctorRepository doctorRepository;
     private final PasswordEncoder passwordEncoder;
@@ -58,16 +58,16 @@ public class DoctorService {
         }
 
         String specialty = (registerDoctorRequest.getSpecialty() != null && !registerDoctorRequest.getSpecialty().isBlank())
-                ? registerDoctorRequest.getSpecialty().trim()
+                ? normalizeAndValidateSpecialty(registerDoctorRequest.getSpecialty())
                 : DEFAULT_SPECIALTY;
 
         String room = (registerDoctorRequest.getRoom_number() != null && !registerDoctorRequest.getRoom_number().isBlank())
                 ? registerDoctorRequest.getRoom_number().trim()
                 : DEFAULT_ROOM;
 
-        Integer price = registerDoctorRequest.getPrice() != null && registerDoctorRequest.getPrice() > 0
+        Integer price = (registerDoctorRequest.getPrice() != null && registerDoctorRequest.getPrice() > 0)
                 ? registerDoctorRequest.getPrice()
-                : DEFAULT_PRICE;
+                : null;
 
         Doctor doctor = Doctor.builder()
                 .username(username)
@@ -152,6 +152,21 @@ public class DoctorService {
         return doctorRepository.findAll();
     }
 
+    public List<Doctor> getPublicActiveDoctors() {
+        return doctorRepository.findAll().stream()
+                .filter(Doctor::isActive)
+                .filter(d -> isAllowedSpecialty(d.getSpecialty()))
+                .toList();
+    }
+
+    public static boolean isAllowedSpecialty(String specialty) {
+        if (specialty == null || specialty.isBlank()) {
+            return false;
+        }
+        String normalized = specialty.trim().toLowerCase().replaceAll("\\s+", " ");
+        return "nội tổng quát".equals(normalized) || "nhi".equals(normalized);
+    }
+
     public List<DoctorSlot> getDoctorSlots(String username) {
         return doctorSlotsService.getSlotsByDoctorUsername(username);
     }
@@ -214,7 +229,7 @@ public class DoctorService {
                 doctor.setEmail(request.getEmail().trim());
             }
             if (request.getSpecialty() != null && !request.getSpecialty().isBlank()) {
-                doctor.setSpecialty(request.getSpecialty().trim());
+                doctor.setSpecialty(normalizeAndValidateSpecialty(request.getSpecialty()));
             }
             if (request.getRoom_number() != null) {
                 doctor.setRoom_number(request.getRoom_number().trim());
@@ -247,6 +262,21 @@ public class DoctorService {
             throw new RuntimeException("Bác sĩ đã có lịch hẹn trong hệ thống. Vui lòng khóa tài khoản thay vì xóa.");
         }
         doctorRepository.delete(doctor);
+    }
+
+    public String normalizeAndValidateSpecialty(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return DEFAULT_SPECIALTY;
+        }
+        String normalized = raw.trim().toLowerCase().replaceAll("\\s+", " ");
+        if ("nội tổng quát".equals(normalized) || "khoa nội tổng quát".equals(normalized)) {
+            return "Nội tổng quát";
+        }
+        if ("nhi".equals(normalized) || "nhi khoa".equals(normalized) || "khoa nhi".equals(normalized)) {
+            return "Nhi";
+        }
+        throw new RuntimeException(
+                "Chuyên khoa không hợp lệ. Phòng khám Đa khoa An Tâm chỉ tiếp nhận 2 khoa: Nội tổng quát và Nhi");
     }
 
     private Optional<Doctor> findByUsernameOrEmail(String identifier) {

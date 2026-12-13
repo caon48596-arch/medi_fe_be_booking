@@ -3,6 +3,7 @@ package com.emedical.booking.entity;
 import java.io.Serializable;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
 
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
@@ -46,5 +47,10 @@ public class Medical_records implements Serializable {
     private String treatment;
     private String prescription;
     private String note;
+
+    @JsonProperty("appointmentId")
+    public Long getAppointmentId() {
+        return appoinment != null ? appoinment.getAppoinments_id() : null;
+    }
 
 }
