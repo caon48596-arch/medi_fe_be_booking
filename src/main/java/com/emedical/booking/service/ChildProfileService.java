@@ -10,10 +10,12 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.emedical.booking.entity.Appoinment;
 import com.emedical.booking.entity.ChildProfile;
+import com.emedical.booking.entity.ChildVaccination;
 import com.emedical.booking.entity.Doctor;
 import com.emedical.booking.entity.User;
 import com.emedical.booking.repository.AppoinmentRepository;
 import com.emedical.booking.repository.ChildProfileRepository;
+import com.emedical.booking.repository.ChildVaccinationRepository;
 import com.emedical.booking.repository.DoctorRepository;
 import com.emedical.booking.repository.UserRepository;
 
@@ -25,6 +27,7 @@ import lombok.RequiredArgsConstructor;
 public class ChildProfileService {
 
     private final ChildProfileRepository childProfileRepository;
+    private final ChildVaccinationRepository childVaccinationRepository;
     private final UserRepository userRepository;
     private final DoctorRepository doctorRepository;
     private final AppoinmentRepository appoinmentRepository;
@@ -144,7 +147,156 @@ public class ChildProfileService {
             }
             appoinmentRepository.saveAll(linkedAppointments);
         }
+        childVaccinationRepository.deleteByChildProfileId(childId);
         childProfileRepository.delete(child);
+    }
+
+    @Transactional(readOnly = true)
+    public List<ChildVaccination> listVaccinations(
+            Long childId,
+            String username,
+            boolean isAdmin,
+            boolean isDoctor) {
+        ChildProfile child = childProfileRepository.findById(childId)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy hồ sơ bé ID: " + childId));
+        verifyChildVaccinationAccess(child, username, isAdmin, isDoctor, "Bạn không có quyền xem lịch tiêm chủng của bé này");
+        return childVaccinationRepository.findByChildProfileIdOrderByScheduledDateAscIdAsc(childId);
+    }
+
+    public ChildVaccination createVaccination(
+            Long childId,
+            String username,
+            boolean isAdmin,
+            boolean isDoctor,
+            String vaccineName,
+            String doseNumber,
+            LocalDate scheduledDate,
+            LocalDate administeredDate,
+            String status,
+            String notes) {
+        ChildProfile child = childProfileRepository.findById(childId)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy hồ sơ bé ID: " + childId));
+        verifyChildVaccinationAccess(child, username, isAdmin, isDoctor, "Bạn không có quyền thêm lịch tiêm chủng cho bé này");
+
+        if (vaccineName == null || vaccineName.isBlank()) {
+            throw new RuntimeException("Tên vắc-xin không được để trống");
+        }
+        String normalizedStatus = normalizeVaccinationStatus(status, administeredDate);
+        LocalDateTime now = LocalDateTime.now(AppoinmentService.CLINIC_ZONE);
+
+        ChildVaccination vac = ChildVaccination.builder()
+                .childProfile(child)
+                .vaccineName(vaccineName.trim())
+                .doseNumber(trimToNull(doseNumber))
+                .scheduledDate(scheduledDate)
+                .administeredDate(administeredDate)
+                .status(normalizedStatus)
+                .notes(trimToNull(notes))
+                .recordedByRole(isAdmin ? "ROLE_ADMIN" : (isDoctor ? "ROLE_DOCTOR" : "ROLE_USER"))
+                .recordedBy(username)
+                .createdAt(now)
+                .updatedAt(now)
+                .build();
+        return childVaccinationRepository.save(vac);
+    }
+
+    public ChildVaccination updateVaccination(
+            Long childId,
+            Long vacId,
+            String username,
+            boolean isAdmin,
+            boolean isDoctor,
+            String vaccineName,
+            String doseNumber,
+            LocalDate scheduledDate,
+            boolean scheduledDateProvided,
+            LocalDate administeredDate,
+            boolean administeredDateProvided,
+            String status,
+            String notes) {
+        ChildProfile child = childProfileRepository.findById(childId)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy hồ sơ bé ID: " + childId));
+        verifyChildVaccinationAccess(child, username, isAdmin, isDoctor, "Bạn không có quyền sửa lịch tiêm chủng của bé này");
+
+        ChildVaccination vac = childVaccinationRepository.findById(vacId)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy mũi tiêm ID: " + vacId));
+        if (!childId.equals(vac.getChildProfileId())) {
+            throw new RuntimeException("Mũi tiêm không thuộc hồ sơ bé #" + childId);
+        }
+
+        if (vaccineName != null) {
+            if (vaccineName.isBlank()) {
+                throw new RuntimeException("Tên vắc-xin không được để trống");
+            }
+            vac.setVaccineName(vaccineName.trim());
+        }
+        if (doseNumber != null) {
+            vac.setDoseNumber(trimToNull(doseNumber));
+        }
+        if (scheduledDateProvided) {
+            vac.setScheduledDate(scheduledDate);
+        }
+        if (administeredDateProvided) {
+            vac.setAdministeredDate(administeredDate);
+        }
+        if (status != null && !status.isBlank()) {
+            vac.setStatus(normalizeVaccinationStatus(status, vac.getAdministeredDate()));
+        } else if (administeredDateProvided && administeredDate != null) {
+            vac.setStatus("DONE");
+        }
+        if (notes != null) {
+            vac.setNotes(trimToNull(notes));
+        }
+        vac.setUpdatedAt(LocalDateTime.now(AppoinmentService.CLINIC_ZONE));
+        return childVaccinationRepository.save(vac);
+    }
+
+    public void deleteVaccination(
+            Long childId,
+            Long vacId,
+            String username,
+            boolean isAdmin,
+            boolean isDoctor) {
+        ChildProfile child = childProfileRepository.findById(childId)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy hồ sơ bé ID: " + childId));
+        verifyChildVaccinationAccess(child, username, isAdmin, isDoctor, "Bạn không có quyền xóa lịch tiêm chủng của bé này");
+
+        ChildVaccination vac = childVaccinationRepository.findById(vacId)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy mũi tiêm ID: " + vacId));
+        if (!childId.equals(vac.getChildProfileId())) {
+            throw new RuntimeException("Mũi tiêm không thuộc hồ sơ bé #" + childId);
+        }
+        childVaccinationRepository.delete(vac);
+    }
+
+    private void verifyChildVaccinationAccess(
+            ChildProfile child,
+            String username,
+            boolean isAdmin,
+            boolean isDoctor,
+            String errorMsg) {
+        if (isAdmin) {
+            return;
+        }
+        if (isDoctor) {
+            Doctor doctor = getDoctorByUsername(username);
+            if (!appoinmentRepository.existsByDoctorIdAndChildProfileId(doctor.getDoctor_id(), child.getId())) {
+                throw new AccessDeniedException("Bác sĩ chỉ được truy cập lịch tiêm của bé có lịch hẹn với mình");
+            }
+            return;
+        }
+        verifyOwnership(child, username, false, errorMsg);
+    }
+
+    private String normalizeVaccinationStatus(String status, LocalDate administeredDate) {
+        if (status == null || status.isBlank()) {
+            return administeredDate != null ? "DONE" : "PLANNED";
+        }
+        String upper = status.trim().toUpperCase();
+        if (!"PLANNED".equals(upper) && !"DONE".equals(upper)) {
+            throw new RuntimeException("Trạng thái mũi tiêm chỉ nhận PLANNED hoặc DONE");
+        }
+        return upper;
     }
 
     private User getUserByUsername(String username) {

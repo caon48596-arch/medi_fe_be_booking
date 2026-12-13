@@ -18,6 +18,7 @@ import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
 import com.emedical.booking.entity.Appoinment;
+import com.emedical.booking.entity.Medical_records;
 import com.emedical.booking.service.notification.OtpNotificationSender;
 
 import jakarta.annotation.PostConstruct;
@@ -239,6 +240,34 @@ public class EmailService implements OtpNotificationSender {
                 + DEFAULT_FROM_NAME;
 
         return sendPlainAppointmentEmail(appointment.getEmail().trim(), subject, body, "nhắc lịch hẹn #" + id);
+    }
+
+    public boolean sendFollowUpReminder(Medical_records record, String toEmail) {
+        if (record == null || record.getFollowUpDate() == null || toEmail == null || toEmail.isBlank()) {
+            return false;
+        }
+        String followUpStr = record.getFollowUpDate().format(DateTimeFormatter.ofPattern("dd/MM/yyyy"));
+        String patientDisplay = (record.getPatientName() != null && !record.getPatientName().isBlank())
+                ? record.getPatientName()
+                : "Quý khách";
+        String doctorDisplay = (record.getDoctorName() != null && !record.getDoctorName().isBlank())
+                ? "BS. " + record.getDoctorName()
+                : "Bác sĩ điều trị";
+
+        String subject = "Nhắc lịch tái khám ngày " + followUpStr + " - " + DEFAULT_FROM_NAME;
+        String body = "Kính gửi " + patientDisplay + ",\n\n"
+                + DEFAULT_FROM_NAME + " xin nhắc Quý khách lịch tái khám theo phiếu khám #MED-" + record.getMedical_id() + ":\n"
+                + "- Ngày tái khám dự kiến: " + followUpStr + "\n"
+                + "- Bác sĩ phụ trách: " + doctorDisplay + "\n"
+                + (record.getDiagnosis() != null && !record.getDiagnosis().isBlank()
+                        ? "- Chẩn đoán lần trước: " + record.getDiagnosis() + "\n"
+                        : "")
+                + "- Địa chỉ: 215 Hồng Bàng, Phường 11, Quận 5, TP.HCM\n\n"
+                + "Quý khách vui lòng đặt khung giờ phù hợp trên hệ thống hoặc mang theo đơn thuốc cũ khi đến khám.\n\n"
+                + "Trân trọng,\n"
+                + DEFAULT_FROM_NAME;
+
+        return sendPlainAppointmentEmail(toEmail.trim(), subject, body, "nhắc tái khám #MED-" + record.getMedical_id());
     }
 
     private boolean sendPlainAppointmentEmail(String toEmail, String subject, String body, String contextLabel) {

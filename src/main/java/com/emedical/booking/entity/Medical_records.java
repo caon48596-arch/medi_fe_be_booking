@@ -2,6 +2,7 @@ package com.emedical.booking.entity;
 
 import java.io.Serializable;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -80,6 +81,13 @@ public class Medical_records implements Serializable {
 
     @Column(name = "exam_date")
     private LocalDate examDate;
+
+    @Builder.Default
+    @Column(name = "follow_up_reminder_sent", nullable = false, columnDefinition = "boolean default false")
+    private boolean followUpReminderSent = false;
+
+    @Column(name = "follow_up_reminder_sent_at")
+    private LocalDateTime followUpReminderSentAt;
 
     @JsonProperty("appointmentId")
     public Long getAppointmentId() {

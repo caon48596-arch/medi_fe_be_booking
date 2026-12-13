@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { AlertTriangle, Check, Lock, Plus, Printer, RefreshCw, X } from 'lucide-react';
+import { Activity, AlertTriangle, Check, Lock, Plus, Printer, RefreshCw, Syringe, X } from 'lucide-react';
+import ChildVaccinationModal from './ChildVaccinationModal';
 import MedicalDocumentPrintModal from './MedicalDocumentPrintModal';
 import {
   doctorApi,
   slotApi,
   appointmentApi,
   medicalRecordsApi,
+  healthMetricsApi,
 } from '../services/api';
 
 const getTodayISO = () => {
@@ -153,6 +155,8 @@ export default function DoctorSection({ currentUser, showToast }) {
   });
   const [savingExam, setSavingExam] = useState(false);
   const [printContext, setPrintContext] = useState(null);
+  const [vaccinationChild, setVaccinationChild] = useState(null);
+  const [patientMetricsModal, setPatientMetricsModal] = useState(null);
 
   const liveAllergyConflicts = useMemo(
     () => detectAllergyConflicts(examTarget?.patientAllergies, examForm.prescription),
@@ -407,6 +411,22 @@ export default function DoctorSection({ currentUser, showToast }) {
       medicineFee: existing?.medicineFee != null ? String(existing.medicineFee) : '',
       confirmAllergyOverride: Boolean(existing?.allergyWarningConfirmed),
     });
+  };
+
+  const handleOpenPatientMetrics = async (patientUserId, patientName) => {
+    if (!patientUserId) return;
+    setPatientMetricsModal({ patientName, loading: true, items: [] });
+    try {
+      const res = await healthMetricsApi.getByPatient(patientUserId);
+      setPatientMetricsModal({
+        patientName,
+        loading: false,
+        items: Array.isArray(res.data) ? res.data : [],
+      });
+    } catch (err) {
+      setPatientMetricsModal(null);
+      showToast?.(err.message || 'Không thể tải chỉ số sức khỏe của bệnh nhân.', 'error');
+    }
   };
 
   const handleSaveExamRecord = async (e) => {
@@ -731,9 +751,44 @@ export default function DoctorSection({ currentUser, showToast }) {
                           )}
                         </td>
                         <td data-label="Trạng thái">
-                          {renderAppointmentStatusBadge(app.status)}
+                          <div>{renderAppointmentStatusBadge(app.status)}</div>
+                          {existingRecord?.followUpDate && (
+                            <div className="td-muted" style={{ marginTop: '4px' }}>
+                              Tái khám: <strong>{formatDateVN(existingRecord.followUpDate)}</strong>
+                            </div>
+                          )}
                         </td>
                         <td className="actions-cell">
+                          {app.childProfileId != null && (
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() =>
+                                setVaccinationChild({
+                                  id: app.childProfileId,
+                                  name: patientDisplay,
+                                })
+                              }
+                            >
+                              <Syringe size={13} />
+                              <span>Lịch tiêm</span>
+                            </button>
+                          )}
+                          {(app.user?.user_id || app.patient_id) && (
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() =>
+                                handleOpenPatientMetrics(
+                                  app.user?.user_id || app.patient_id,
+                                  patientDisplay
+                                )
+                              }
+                            >
+                              <Activity size={13} />
+                              <span>Chỉ số HA/ĐH</span>
+                            </button>
+                          )}
                           {isPending ? (
                             <>
                               <button
@@ -1142,6 +1197,88 @@ export default function DoctorSection({ currentUser, showToast }) {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {vaccinationChild && (
+        <ChildVaccinationModal
+          childId={vaccinationChild.id}
+          childName={vaccinationChild.name}
+          onClose={() => setVaccinationChild(null)}
+          showToast={showToast}
+        />
+      )}
+
+      {patientMetricsModal && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true">
+          <div className="modal-card" style={{ maxWidth: '640px' }}>
+            <div className="modal-header">
+              <h3 className="modal-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <Activity size={18} color="#0284C7" />
+                <span>Chỉ số sức khỏe • {patientMetricsModal.patientName}</span>
+              </h3>
+              <button
+                type="button"
+                className="modal-close"
+                onClick={() => setPatientMetricsModal(null)}
+                aria-label="Đóng"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {patientMetricsModal.loading ? (
+              <div className="empty-box">Đang tải lịch sử huyết áp &amp; đường huyết...</div>
+            ) : patientMetricsModal.items.length === 0 ? (
+              <div className="empty-box">Bệnh nhân chưa ghi nhận chỉ số huyết áp hoặc đường huyết nào.</div>
+            ) : (
+              <div className="table-wrap">
+                <table className="clean-table">
+                  <thead>
+                    <tr>
+                      <th>Thời gian đo</th>
+                      <th>Huyết áp</th>
+                      <th>Đường huyết</th>
+                      <th>Ghi chú</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {patientMetricsModal.items.map((m) => (
+                      <tr key={m.id}>
+                        <td data-label="Thời gian đo">
+                          {m.measuredAt ? String(m.measuredAt).replace('T', ' ').slice(0, 16) : '--'}
+                        </td>
+                        <td data-label="Huyết áp">
+                          {m.systolicBp != null && m.diastolicBp != null
+                            ? <strong>{m.systolicBp}/{m.diastolicBp} mmHg</strong>
+                            : '--'}
+                        </td>
+                        <td data-label="Đường huyết">
+                          {m.bloodSugar != null
+                            ? <strong>{m.bloodSugar} {m.bloodSugarUnit || 'mg/dL'}</strong>
+                            : '--'}
+                        </td>
+                        <td data-label="Ghi chú">
+                          <div>{m.measurementContext || '--'}</div>
+                          {m.note && <div className="td-muted">{m.note}</div>}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setPatientMetricsModal(null)}
+              >
+                Đóng
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -1,5 +1,6 @@
 package com.emedical.booking.repository;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 
@@ -24,4 +25,7 @@ public interface Medical_recordsRepository extends JpaRepository<Medical_records
 
     @Query("SELECT m FROM Medical_records m WHERE m.patient_id = :patientId OR (m.appoinment IS NOT NULL AND m.appoinment.user IS NOT NULL AND m.appoinment.user.user_id = :patientId)")
     List<Medical_records> findByPatientOrAppointmentUserId(@Param("patientId") Long patientId);
+
+    @Query("SELECT m FROM Medical_records m WHERE m.followUpDate IS NOT NULL AND m.followUpReminderSent = false AND m.followUpDate BETWEEN :startDate AND :endDate")
+    List<Medical_records> findRecordsForFollowUpReminder(@Param("startDate") LocalDate startDate, @Param("endDate") LocalDate endDate);
 }

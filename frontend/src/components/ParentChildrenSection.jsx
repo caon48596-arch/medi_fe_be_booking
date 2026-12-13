@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Baby, CalendarPlus, Edit3, Plus, Printer, RefreshCw, Trash2, X } from 'lucide-react';
+import { Activity, Baby, CalendarClock, CalendarPlus, Edit3, Plus, Printer, RefreshCw, Syringe, Trash2, X } from 'lucide-react';
+import ChildVaccinationModal from './ChildVaccinationModal';
 import MedicalDocumentPrintModal from './MedicalDocumentPrintModal';
-import { childApi, medicalRecordsApi, userApi } from '../services/api';
+import { childApi, healthMetricsApi, medicalRecordsApi, userApi } from '../services/api';
 
 const getTodayVN = () => {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -75,6 +76,22 @@ export default function ParentChildrenSection({ currentUser, showToast, onBookFo
   const [medicalRecords, setMedicalRecords] = useState([]);
   const [loadingAppointments, setLoadingAppointments] = useState(false);
   const [printContext, setPrintContext] = useState(null);
+  const [vaccinationChild, setVaccinationChild] = useState(null);
+
+  // Part 3C: Chỉ số sức khỏe người lớn (Huyết áp & Đường huyết) + Lịch tái khám
+  const [healthMetrics, setHealthMetrics] = useState([]);
+  const [loadingMetrics, setLoadingMetrics] = useState(false);
+  const [savingMetric, setSavingMetric] = useState(false);
+  const [metricForm, setMetricForm] = useState({
+    systolicBp: '',
+    diastolicBp: '',
+    bloodSugar: '',
+    bloodSugarUnit: 'mg/dL',
+    measurementContext: 'Buổi sáng lúc đói',
+    measuredAt: '',
+    note: '',
+  });
+  const [followUps, setFollowUps] = useState([]);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingChild, setEditingChild] = useState(null);
@@ -99,7 +116,79 @@ export default function ParentChildrenSection({ currentUser, showToast, onBookFo
   }, [currentUser]);
 
   const loadAll = async () => {
-    await Promise.all([loadChildren(), loadAppointments()]);
+    await Promise.all([
+      loadChildren(),
+      loadAppointments(),
+      loadHealthMetrics(),
+      loadFollowUps(),
+    ]);
+  };
+
+  const loadHealthMetrics = async () => {
+    setLoadingMetrics(true);
+    try {
+      const res = await healthMetricsApi.listMy();
+      setHealthMetrics(Array.isArray(res.data) ? res.data : []);
+    } catch {
+      setHealthMetrics([]);
+    } finally {
+      setLoadingMetrics(false);
+    }
+  };
+
+  const loadFollowUps = async () => {
+    try {
+      const res = await healthMetricsApi.listFollowUps();
+      setFollowUps(Array.isArray(res.data) ? res.data : []);
+    } catch {
+      setFollowUps([]);
+    }
+  };
+
+  const handleCreateMetric = async (e) => {
+    e.preventDefault();
+    if (!metricForm.systolicBp && !metricForm.diastolicBp && !metricForm.bloodSugar) {
+      showToast?.('Vui lòng nhập ít nhất huyết áp hoặc đường huyết.', 'error');
+      return;
+    }
+    setSavingMetric(true);
+    try {
+      await healthMetricsApi.create({
+        systolicBp: metricForm.systolicBp !== '' ? Number(metricForm.systolicBp) : null,
+        diastolicBp: metricForm.diastolicBp !== '' ? Number(metricForm.diastolicBp) : null,
+        bloodSugar: metricForm.bloodSugar !== '' ? Number(metricForm.bloodSugar) : null,
+        bloodSugarUnit: metricForm.bloodSugarUnit,
+        measurementContext: metricForm.measurementContext,
+        measuredAt: metricForm.measuredAt || null,
+        note: metricForm.note.trim(),
+      });
+      setMetricForm({
+        systolicBp: '',
+        diastolicBp: '',
+        bloodSugar: '',
+        bloodSugarUnit: 'mg/dL',
+        measurementContext: 'Buổi sáng lúc đói',
+        measuredAt: '',
+        note: '',
+      });
+      await loadHealthMetrics();
+      showToast?.('Đã lưu chỉ số huyết áp / đường huyết.');
+    } catch (err) {
+      showToast?.(err.message || 'Không thể lưu chỉ số sức khỏe.', 'error');
+    } finally {
+      setSavingMetric(false);
+    }
+  };
+
+  const handleDeleteMetric = async (id) => {
+    if (!window.confirm('Xác nhận xóa bản ghi chỉ số sức khỏe này?')) return;
+    try {
+      await healthMetricsApi.delete(id);
+      await loadHealthMetrics();
+      showToast?.('Đã xóa bản ghi chỉ số sức khỏe.');
+    } catch (err) {
+      showToast?.(err.message || 'Không thể xóa bản ghi.', 'error');
+    }
   };
 
   const loadChildren = async () => {
@@ -323,7 +412,15 @@ export default function ParentChildrenSection({ currentUser, showToast, onBookFo
                   )}
                 </div>
 
-                <div style={{ marginTop: '12px', display: 'flex', justifyContent: 'flex-end' }}>
+                <div style={{ marginTop: '12px', display: 'flex', justifyContent: 'flex-end', gap: '8px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-outline-primary btn-sm"
+                    onClick={() => setVaccinationChild(child)}
+                  >
+                    <Syringe size={14} />
+                    <span>Lịch tiêm chủng</span>
+                  </button>
                   <button
                     type="button"
                     className="btn btn-primary btn-sm"
@@ -402,6 +499,221 @@ export default function ParentChildrenSection({ currentUser, showToast, onBookFo
                     </tr>
                   );
                 })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* ==================== LỊCH TÁI KHÁM & NHẮC EMAIL (PART 3C) ==================== */}
+      <div className="card">
+        <div className="card-header">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <CalendarClock size={18} color="#0284C7" />
+            <h2 className="card-title">Lịch tái khám ({followUps.length})</h2>
+          </div>
+        </div>
+        {followUps.length === 0 ? (
+          <div className="empty-box">Chưa có lịch hẹn tái khám nào từ bác sĩ.</div>
+        ) : (
+          <div className="table-wrap">
+            <table className="clean-table">
+              <thead>
+                <tr>
+                  <th>Phiếu khám</th>
+                  <th>Bệnh nhân &amp; Bác sĩ</th>
+                  <th>Chẩn đoán</th>
+                  <th>Ngày tái khám</th>
+                  <th>Nhắc email</th>
+                </tr>
+              </thead>
+              <tbody>
+                {followUps.map((item) => (
+                  <tr key={item.medicalId}>
+                    <td data-label="Phiếu khám" className="code-cell">#MED-{item.medicalId}</td>
+                    <td data-label="Bệnh nhân & Bác sĩ">
+                      <div><strong>{item.patientName || '--'}</strong></div>
+                      <div className="td-muted">{item.doctorName ? `BS. ${item.doctorName}` : '--'}</div>
+                    </td>
+                    <td data-label="Chẩn đoán">{item.diagnosis || '--'}</td>
+                    <td data-label="Ngày tái khám"><strong>{formatDateVN(item.followUpDate)}</strong></td>
+                    <td data-label="Nhắc email">
+                      {item.followUpReminderSent ? (
+                        <span className="badge badge-completed">Đã gửi nhắc</span>
+                      ) : (
+                        <span className="badge badge-empty">Chờ nhắc tự động</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* ==================== THEO DÕI HUYẾT ÁP & ĐƯỜNG HUYẾT (PART 3C) ==================== */}
+      <div className="card">
+        <div className="card-header">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <Activity size={18} color="#0284C7" />
+            <h2 className="card-title">Theo dõi sức khỏe: Huyết áp &amp; Đường huyết</h2>
+          </div>
+        </div>
+
+        <form onSubmit={handleCreateMetric} className="form-stack" style={{ marginBottom: '20px' }}>
+          <div className="form-grid-3">
+            <div className="form-field">
+              <label className="form-label" htmlFor="bpSystolicInput">Huyết áp tâm thu (mmHg)</label>
+              <input
+                id="bpSystolicInput"
+                type="number"
+                min="50"
+                max="300"
+                className="form-control"
+                value={metricForm.systolicBp}
+                onChange={(e) => setMetricForm({ ...metricForm, systolicBp: e.target.value })}
+                placeholder="Ví dụ: 120"
+              />
+            </div>
+
+            <div className="form-field">
+              <label className="form-label" htmlFor="bpDiastolicInput">Huyết áp tâm trương (mmHg)</label>
+              <input
+                id="bpDiastolicInput"
+                type="number"
+                min="30"
+                max="200"
+                className="form-control"
+                value={metricForm.diastolicBp}
+                onChange={(e) => setMetricForm({ ...metricForm, diastolicBp: e.target.value })}
+                placeholder="Ví dụ: 80"
+              />
+            </div>
+
+            <div className="form-field">
+              <label className="form-label" htmlFor="bloodSugarInput">Đường huyết</label>
+              <div className="age-input-row">
+                <input
+                  id="bloodSugarInput"
+                  type="number"
+                  step="0.1"
+                  min="1"
+                  max="1000"
+                  className="form-control"
+                  value={metricForm.bloodSugar}
+                  onChange={(e) => setMetricForm({ ...metricForm, bloodSugar: e.target.value })}
+                  placeholder="Ví dụ: 98 hoặc 5.4"
+                />
+                <select
+                  className="form-control age-months-control"
+                  value={metricForm.bloodSugarUnit}
+                  onChange={(e) => setMetricForm({ ...metricForm, bloodSugarUnit: e.target.value })}
+                  aria-label="Đơn vị đường huyết"
+                >
+                  <option value="mg/dL">mg/dL</option>
+                  <option value="mmol/L">mmol/L</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div className="form-grid-3">
+            <div className="form-field">
+              <label className="form-label" htmlFor="metricContextInput">Thời điểm đo</label>
+              <select
+                id="metricContextInput"
+                className="form-control"
+                value={metricForm.measurementContext}
+                onChange={(e) => setMetricForm({ ...metricForm, measurementContext: e.target.value })}
+              >
+                <option value="Buổi sáng lúc đói">Buổi sáng lúc đói</option>
+                <option value="Sau ăn 2 giờ">Sau ăn 2 giờ</option>
+                <option value="Buổi tối trước ngủ">Buổi tối trước ngủ</option>
+                <option value="Khác">Khác</option>
+              </select>
+            </div>
+
+            <div className="form-field">
+              <label className="form-label" htmlFor="metricMeasuredAtInput">Ngày giờ đo (để trống = hiện tại)</label>
+              <input
+                id="metricMeasuredAtInput"
+                type="datetime-local"
+                className="form-control"
+                value={metricForm.measuredAt}
+                onChange={(e) => setMetricForm({ ...metricForm, measuredAt: e.target.value })}
+              />
+            </div>
+
+            <div className="form-field">
+              <label className="form-label" htmlFor="metricNoteInput">Ghi chú</label>
+              <input
+                id="metricNoteInput"
+                type="text"
+                className="form-control"
+                value={metricForm.note}
+                onChange={(e) => setMetricForm({ ...metricForm, note: e.target.value })}
+                placeholder="Triệu chứng kèm theo nếu có..."
+              />
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <button type="submit" className="btn btn-primary btn-sm" disabled={savingMetric}>
+              <Plus size={14} />
+              <span>{savingMetric ? 'Đang lưu...' : 'Ghi chỉ số'}</span>
+            </button>
+          </div>
+        </form>
+
+        {loadingMetrics ? (
+          <div className="empty-box">Đang tải lịch sử chỉ số...</div>
+        ) : healthMetrics.length === 0 ? (
+          <div className="empty-box">Chưa có chỉ số huyết áp hoặc đường huyết nào được ghi nhận.</div>
+        ) : (
+          <div className="table-wrap">
+            <table className="clean-table">
+              <thead>
+                <tr>
+                  <th>Thời gian đo</th>
+                  <th>Huyết áp</th>
+                  <th>Đường huyết</th>
+                  <th>Bối cảnh &amp; Ghi chú</th>
+                  <th style={{ textAlign: 'right' }}>Thao tác</th>
+                </tr>
+              </thead>
+              <tbody>
+                {healthMetrics.map((m) => (
+                  <tr key={m.id}>
+                    <td data-label="Thời gian đo">
+                      {m.measuredAt ? String(m.measuredAt).replace('T', ' ').slice(0, 16) : '--'}
+                    </td>
+                    <td data-label="Huyết áp">
+                      {m.systolicBp != null && m.diastolicBp != null
+                        ? <strong>{m.systolicBp}/{m.diastolicBp} mmHg</strong>
+                        : '--'}
+                    </td>
+                    <td data-label="Đường huyết">
+                      {m.bloodSugar != null
+                        ? <strong>{m.bloodSugar} {m.bloodSugarUnit || 'mg/dL'}</strong>
+                        : '--'}
+                    </td>
+                    <td data-label="Ghi chú">
+                      <div>{m.measurementContext || '--'}</div>
+                      {m.note && <div className="td-muted">{m.note}</div>}
+                    </td>
+                    <td className="actions-cell">
+                      <button
+                        type="button"
+                        className="btn btn-danger btn-sm"
+                        onClick={() => handleDeleteMetric(m.id)}
+                        title="Xóa bản ghi"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
@@ -539,6 +851,15 @@ export default function ParentChildrenSection({ currentUser, showToast, onBookFo
             </form>
           </div>
         </div>
+      )}
+
+      {vaccinationChild && (
+        <ChildVaccinationModal
+          childId={vaccinationChild.id}
+          childName={vaccinationChild.fullName}
+          onClose={() => setVaccinationChild(null)}
+          showToast={showToast}
+        />
       )}
 
       {printContext && (

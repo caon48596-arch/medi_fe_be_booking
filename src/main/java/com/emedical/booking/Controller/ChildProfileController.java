@@ -20,6 +20,7 @@ import com.emedical.booking.dto.ResponseDTO.ResponseDTO;
 import com.emedical.booking.dto.UserDTO.BookingRequest;
 import com.emedical.booking.entity.Appoinment;
 import com.emedical.booking.entity.ChildProfile;
+import com.emedical.booking.entity.ChildVaccination;
 import com.emedical.booking.service.AppoinmentService;
 import com.emedical.booking.service.ChildProfileService;
 
@@ -124,6 +125,80 @@ public class ChildProfileController {
         return ResponseEntity.ok(new ResponseDTO<>(true, "Đặt lịch khám cho bé thành công", appointment));
     }
 
+    @GetMapping("/{id}/vaccinations")
+    public ResponseEntity<ResponseDTO<List<ChildVaccination>>> listVaccinations(
+            @PathVariable Long id,
+            Authentication authentication) {
+        requireAuthenticated(authentication);
+        List<ChildVaccination> list = childProfileService.listVaccinations(
+                id,
+                authentication.getName(),
+                isAdmin(authentication),
+                hasRole(authentication, "ROLE_DOCTOR"));
+        return ResponseEntity.ok(new ResponseDTO<>(true, "Lấy lịch tiêm chủng của bé thành công", list));
+    }
+
+    @PostMapping("/{id}/vaccinations")
+    public ResponseEntity<ResponseDTO<ChildVaccination>> createVaccination(
+            @PathVariable Long id,
+            @RequestBody Map<String, Object> body,
+            Authentication authentication) {
+        requireAuthenticated(authentication);
+        ChildVaccination created = childProfileService.createVaccination(
+                id,
+                authentication.getName(),
+                isAdmin(authentication),
+                hasRole(authentication, "ROLE_DOCTOR"),
+                asString(body != null ? body.get("vaccineName") : null),
+                asString(body != null ? body.get("doseNumber") : null),
+                asFlexibleLocalDate(body != null ? body.get("scheduledDate") : null, "Ngày dự kiến"),
+                asFlexibleLocalDate(body != null ? body.get("administeredDate") : null, "Ngày tiêm"),
+                asString(body != null ? body.get("status") : null),
+                asString(body != null ? body.get("notes") : null));
+        return ResponseEntity.ok(new ResponseDTO<>(true, "Đã thêm mũi tiêm vào lịch tiêm chủng", created));
+    }
+
+    @PutMapping("/{id}/vaccinations/{vacId}")
+    public ResponseEntity<ResponseDTO<ChildVaccination>> updateVaccination(
+            @PathVariable Long id,
+            @PathVariable Long vacId,
+            @RequestBody Map<String, Object> body,
+            Authentication authentication) {
+        requireAuthenticated(authentication);
+        boolean scheduledProvided = body != null && body.containsKey("scheduledDate");
+        boolean administeredProvided = body != null && body.containsKey("administeredDate");
+        ChildVaccination updated = childProfileService.updateVaccination(
+                id,
+                vacId,
+                authentication.getName(),
+                isAdmin(authentication),
+                hasRole(authentication, "ROLE_DOCTOR"),
+                asString(body != null ? body.get("vaccineName") : null),
+                asString(body != null ? body.get("doseNumber") : null),
+                asFlexibleLocalDate(body != null ? body.get("scheduledDate") : null, "Ngày dự kiến"),
+                scheduledProvided,
+                asFlexibleLocalDate(body != null ? body.get("administeredDate") : null, "Ngày tiêm"),
+                administeredProvided,
+                asString(body != null ? body.get("status") : null),
+                asString(body != null ? body.get("notes") : null));
+        return ResponseEntity.ok(new ResponseDTO<>(true, "Đã cập nhật mũi tiêm", updated));
+    }
+
+    @DeleteMapping("/{id}/vaccinations/{vacId}")
+    public ResponseEntity<ResponseDTO<Void>> deleteVaccination(
+            @PathVariable Long id,
+            @PathVariable Long vacId,
+            Authentication authentication) {
+        requireAuthenticated(authentication);
+        childProfileService.deleteVaccination(
+                id,
+                vacId,
+                authentication.getName(),
+                isAdmin(authentication),
+                hasRole(authentication, "ROLE_DOCTOR"));
+        return ResponseEntity.ok(new ResponseDTO<>(true, "Đã xóa mũi tiêm khỏi lịch tiêm chủng", null));
+    }
+
     private void requireAuthenticated(Authentication authentication) {
         if (authentication == null || !authentication.isAuthenticated()) {
             throw new AccessDeniedException("Vui lòng đăng nhập để tiếp tục");
@@ -157,6 +232,17 @@ public class ChildProfileController {
             return LocalDate.parse(String.valueOf(val).trim());
         } catch (Exception ex) {
             throw new RuntimeException("Ngày sinh không đúng định dạng yyyy-MM-dd");
+        }
+    }
+
+    private LocalDate asFlexibleLocalDate(Object val, String label) {
+        if (val == null || String.valueOf(val).isBlank()) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(String.valueOf(val).trim());
+        } catch (Exception ex) {
+            throw new RuntimeException(label + " không đúng định dạng yyyy-MM-dd");
         }
     }
 

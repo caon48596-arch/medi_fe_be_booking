@@ -121,12 +121,15 @@ Xem thêm hướng dẫn triển khai chi tiết tại [DEPLOY.md](DEPLOY.md).
 
 2. **Phụ huynh / Bệnh nhân (`ROLE_USER`)**
    - Đăng ký và đăng nhập xác thực 2 bước bằng OTP.
-   - Quản lý **Hồ sơ bé**: lưu ngày sinh (tự tính tuổi/tháng tuổi theo ngày khám), giới tính, cân nặng, tiền sử dị ứng, ghi chú tiêm chủng; chỉ chủ sở hữu mới truy cập được hồ sơ của mình (`403 Forbidden` nếu truy cập trái phép).
+   - Quản lý **Hồ sơ bé**: lưu ngày sinh (tự tính tuổi/tháng tuổi theo ngày khám), giới tính, cân nặng, tiền sử dị ứng, ghi chú tiêm chủng; quản lý **Lịch tiêm chủng của bé** (tự nhập các mũi tiêm dự kiến / đã tiêm, không tự bịa lịch); chỉ chủ sở hữu mới truy cập được hồ sơ của mình (`403 Forbidden` nếu truy cập trái phép).
+   - **Theo dõi sức khỏe người lớn (Phần 3C):** tự ghi nhận chỉ số huyết áp (tâm thu / tâm trương), đường huyết (`mg/dL` hoặc `mmol/L`), bối cảnh đo và xem lại lịch sử.
+   - **Lịch tái khám & Nhắc lịch tự động (Phần 3C):** xem danh sách ngày tái khám từ bác sĩ và trạng thái gửi email nhắc tự động (chỉ gửi 1 lần, không gửi trùng).
    - Đặt lịch nhanh từ hồ sơ bé, xem lịch sử đặt lịch và xem/in **Đơn thuốc** hoặc **Phiếu thu** (khổ A4/A5).
 
 3. **Bác sĩ (`ROLE_DOCTOR`)**
    - Đăng nhập bằng OTP và quản lý khung giờ làm việc (tạo nhanh ca khám, khóa khung giờ bận).
-   - Xem danh sách bệnh nhân trong ngày hoặc toàn bộ (hiển thị tuổi, cân nặng, tiền sử dị ứng, triệu chứng và cảnh báo dấu hiệu nguy hiểm).
+   - Xem danh sách bệnh nhân trong ngày hoặc toàn bộ (hiển thị tuổi, cân nặng, tiền sử dị ứng, triệu chứng, ngày tái khám và cảnh báo dấu hiệu nguy hiểm).
+   - Xem/nhập **Lịch tiêm chủng** của bé có lịch hẹn với mình và xem chỉ số **Huyết áp / Đường huyết** của bệnh nhân có lịch hẹn với mình (trả về `403 Forbidden` nếu không có lịch hẹn).
    - Xác nhận, từ chối hoặc hoàn thành lịch khám (hoàn thành xong tự mở lại slot).
    - Lập hoặc cập nhật phiếu khám gắn 1-1 với lịch hẹn: nhập chẩn đoán, đơn thuốc, lời dặn, ngày tái khám, phí khám và tiền thuốc; tự động đối chiếu tên thuốc với tiền sử dị ứng và yêu cầu bác sĩ xác nhận trước khi lưu đè; in Đơn thuốc và Phiếu thu (khổ A4/A5).
 
@@ -152,6 +155,6 @@ Hệ thống **không** tự tạo sẵn tài khoản demo với mật khẩu m�
 
 ## Giới hạn hiện tại
 
-- **Chưa triển khai Phần 3C:** Chưa có tác vụ tự động gửi email nhắc lịch hẹn định kỳ (cột `reminder_sent` mới được khai báo ở entity `Appoinment`).
 - **Cảnh báo dị ứng mang tính hỗ trợ:** Hệ thống chỉ so khớp phần tên thuốc (trước dấu phân cách hướng dẫn) với danh sách dị ứng bệnh nhân đã khai; không thay thế việc bác sĩ kiểm tra lâm sàng và tiền sử dị ứng thực tế.
-- **Email OTP & Kênh ngoài:** Khi chưa cấu hình SMTP hoặc SMTP lỗi (và `MAIL_FALLBACK_ON_ERROR=true`), hệ thống trả OTP dự phòng thay vì gửi email thật. Chưa tích hợp cổng thanh toán trực tuyến hay gửi tin nhắn SMS.
+- **Email OTP & Nhắc lịch:** Khi chưa cấu hình SMTP hoặc SMTP lỗi (và `MAIL_FALLBACK_ON_ERROR=true`), hệ thống trả OTP dự phòng thay vì gửi email thật; các email nhắc lịch hẹn / nhắc tái khám cần cấu hình Gmail SMTP hợp lệ để gửi ra ngoài.
+- **Kênh ngoài:** Chưa tích hợp cổng thanh toán trực tuyến hay gửi tin nhắn SMS.

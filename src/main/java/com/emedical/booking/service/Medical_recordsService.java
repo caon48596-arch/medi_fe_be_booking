@@ -221,6 +221,10 @@ public class Medical_recordsService {
 
         if (medical_recordReponse.getFollowUpDate() != null) {
             validateFollowUpDate(medical_recordReponse.getFollowUpDate(), examDate);
+            if (!medical_recordReponse.getFollowUpDate().equals(medical_records.getFollowUpDate())) {
+                medical_records.setFollowUpReminderSent(false);
+                medical_records.setFollowUpReminderSentAt(null);
+            }
             medical_records.setFollowUpDate(medical_recordReponse.getFollowUpDate());
         }
         validateFees(medical_recordReponse.getExamFee(), medical_recordReponse.getMedicineFee());

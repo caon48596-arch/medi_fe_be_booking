@@ -296,6 +296,22 @@ export const childApi = {
   update: (id, data) => createClient().put(`/api/children/${id}`, data),
   delete: (id) => createClient().delete(`/api/children/${id}`),
   book: (id, data) => createClient().post(`/api/children/${id}/book`, data),
+  listVaccinations: (id) => createClient().get(`/api/children/${id}/vaccinations`),
+  createVaccination: (id, data) => createClient().post(`/api/children/${id}/vaccinations`, data),
+  updateVaccination: (id, vacId, data) =>
+    createClient().put(`/api/children/${id}/vaccinations/${vacId}`, data),
+  deleteVaccination: (id, vacId) =>
+    createClient().delete(`/api/children/${id}/vaccinations/${vacId}`),
+};
+
+// ==================== ADULT HEALTH METRICS & FOLLOW-UPS (PART 3C) ====================
+export const healthMetricsApi = {
+  create: (data) => createClient().post('/api/health-metrics', data),
+  listMy: () => createClient().get('/api/health-metrics'),
+  delete: (id) => createClient().delete(`/api/health-metrics/${id}`),
+  getByPatient: (patientUserId) =>
+    createClient().get(`/api/health-metrics/patient/${patientUserId}`),
+  listFollowUps: () => createClient().get('/api/health-metrics/follow-ups'),
 };
 
 // ==================== ADMIN APIs ====================
