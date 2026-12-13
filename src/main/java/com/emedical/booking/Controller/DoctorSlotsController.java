@@ -1,10 +1,14 @@
 package com.emedical.booking.Controller;
 
+import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -14,6 +18,8 @@ import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.emedical.booking.dto.DoctorSlotDTO.AvailableSlotOptionDTO;
+import com.emedical.booking.dto.DoctorSlotDTO.BatchSyncSlotsRequest;
 import com.emedical.booking.dto.DoctorSlotDTO.GenerateSlotsDTO;
 import com.emedical.booking.dto.ResponseDTO.ResponseDTO;
 import com.emedical.booking.entity.Doctor;
@@ -68,6 +74,32 @@ public class DoctorSlotsController {
                     .toList();
         }
         return ResponseEntity.ok(new ResponseDTO<>(true, "Reading doctor slots successfully", doctorSlots));
+    }
+
+    @GetMapping("/available")
+    public ResponseEntity<ResponseDTO<List<AvailableSlotOptionDTO>>> getAvailableSlots(
+            @RequestParam(required = false) String department,
+            @RequestParam(required = false) String specialty,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
+        String resolvedDept = (department != null && !department.isBlank()) ? department : specialty;
+        List<AvailableSlotOptionDTO> available = doctorSlotsService.getAvailableSlotsByDepartmentAndDate(resolvedDept, date);
+        return ResponseEntity.ok(new ResponseDTO<>(true, "Lấy khung giờ trống theo chuyên khoa thành công", available));
+    }
+
+    @PostMapping("/batch-sync")
+    public ResponseEntity<ResponseDTO<Map<String, Object>>> batchSyncDoctorSlots(
+            @RequestBody BatchSyncSlotsRequest request,
+            Authentication authentication) {
+        requireDoctorOrAdmin(authentication);
+        if (!isAdmin(authentication)) {
+            Doctor currentDoctor = doctorService.getByUsername(authentication.getName());
+            if (request.getDoctorId() != null && !request.getDoctorId().equals(currentDoctor.getDoctor_id())) {
+                throw new AccessDeniedException("Bạn không có quyền cập nhật khung giờ của bác sĩ khác");
+            }
+            request.setDoctorId(currentDoctor.getDoctor_id());
+        }
+        Map<String, Object> result = doctorSlotsService.batchSyncDoctorSlots(request);
+        return ResponseEntity.ok(new ResponseDTO<>(true, "Lưu lịch khám thành công", result));
     }
 
     @PutMapping("/update")

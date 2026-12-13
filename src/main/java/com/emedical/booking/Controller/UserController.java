@@ -74,6 +74,14 @@ public class UserController {
             HttpServletResponse response) {
 
         if (loginRequest.getOtp() == null) {
+            User checkedUser = userService.authenticateWithoutOtp(loginRequest);
+            if (checkedUser.getEmail() == null || checkedUser.getEmail().isBlank()) {
+                UserDetails userDetails = customUserDetailsService.loadUserOnlyByUsername(checkedUser.getUsername());
+                List<String> roles = sessionAuthenticationService.establishSession(userDetails, request, response);
+                LoginResponse directResponse = new LoginResponse(checkedUser.getUsername(), roles);
+                return ResponseEntity.ok(new ResponseDTO<>(true, "Đăng nhập thành công!", directResponse));
+            }
+
             User user = userService.validateCredentialsAndCreateOtp(loginRequest, OtpService.extractClientIp(request));
             Integer otp = userService.getLoginOtp(user.getUsername());
             boolean mailSent = otpService.isOtpEmailDelivered(OtpService.USER_SCOPE, user.getUsername());

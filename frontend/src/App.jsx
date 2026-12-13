@@ -34,6 +34,7 @@ export default function App() {
     return 'home';
   });
   const [preselectedChildId, setPreselectedChildId] = useState(null);
+  const [authPortal, setAuthPortal] = useState('PATIENT'); // 'PATIENT' | 'DOCTOR'
   const [authResetSignal, setAuthResetSignal] = useState(0);
 
   // Mobile Bottom Nav coordination state
@@ -55,7 +56,14 @@ export default function App() {
   };
 
   const handleNavigate = (nextView) => {
+    if (nextView === 'auth-doctor') {
+      setAuthPortal('DOCTOR');
+      setCurrentView('auth');
+      setAuthResetSignal((prev) => prev + 1);
+      return;
+    }
     if (nextView === 'auth') {
+      setAuthPortal('PATIENT');
       setCurrentView('auth');
       setAuthResetSignal((prev) => prev + 1);
       return;
@@ -174,6 +182,7 @@ export default function App() {
             onLoginSuccess={handleLoginSuccess}
             onBack={() => handleNavigate('patient-booking')}
             showToast={showToast}
+            defaultPortal={authPortal}
             resetSignal={authResetSignal}
           />
         )}

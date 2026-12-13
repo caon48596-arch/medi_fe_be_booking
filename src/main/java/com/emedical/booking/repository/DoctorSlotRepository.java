@@ -39,6 +39,9 @@ public interface DoctorSlotRepository extends JpaRepository<DoctorSlot, Long> {
             @Param("date") LocalDate date,
             @Param("startTime") LocalTime startTime);
 
+    @Query("SELECT ds FROM DoctorSlot ds WHERE (ds.date = :date OR ds.workDate = :date) AND ds.active = true AND ds.book = false ORDER BY ds.startTime ASC, ds.DoctorSlot_Id ASC")
+    List<DoctorSlot> findAvailableSlotsByDate(@Param("date") LocalDate date);
+
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("UPDATE DoctorSlot ds SET ds.book = true, ds.active = true WHERE ds.DoctorSlot_Id = :slotId AND ds.book = false AND ds.active = true")
     int occupySlotAtomically(@Param("slotId") Long slotId);

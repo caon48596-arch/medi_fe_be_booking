@@ -42,6 +42,9 @@ public interface AppoinmentRepository extends JpaRepository<Appoinment, Long> {
     @Query("SELECT COUNT(a) > 0 FROM Appoinment a WHERE a.doctor.doctor_id = :doctorId AND ((a.user IS NOT NULL AND a.user.user_id = :patientUserId) OR a.patient_id = :patientUserId)")
     boolean existsByDoctorIdAndPatientUserId(@Param("doctorId") Long doctorId, @Param("patientUserId") Long patientUserId);
 
+    @Query("SELECT COUNT(a) FROM Appoinment a WHERE a.doctor.doctor_id = :doctorId AND a.date = :date AND a.status NOT IN ('CANCELLED', 'REJECTED_NO_DOCTOR_AVAILABLE')")
+    long countActiveByDoctorAndDate(@Param("doctorId") Long doctorId, @Param("date") LocalDate date);
+
     @Query("SELECT a FROM Appoinment a WHERE a.reminderSent = false AND a.email IS NOT NULL AND a.email <> '' AND a.status IN :statuses AND a.date BETWEEN :startDate AND :endDate")
     List<Appoinment> findAppointmentsForReminder(
             @Param("statuses") List<String> statuses,

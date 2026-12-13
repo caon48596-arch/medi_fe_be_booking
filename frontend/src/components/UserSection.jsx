@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { AlertTriangle, Baby, Clock, RefreshCw, Stethoscope, UserCheck } from 'lucide-react';
+import { Baby, Clock, RefreshCw, Stethoscope } from 'lucide-react';
 import AppointmentTicketCard from './AppointmentTicketCard';
 import {
   appointmentApi,
@@ -141,7 +141,6 @@ export default function UserSection({
 
   // Danh mục triệu chứng & gợi ý khoa
   const [catalogUniqueSymptoms, setCatalogUniqueSymptoms] = useState([]);
-  const [catalogEmergencySymptoms, setCatalogEmergencySymptoms] = useState([]);
   const [selectedSymptoms, setSelectedSymptoms] = useState([]);
   const [symptomNote, setSymptomNote] = useState('');
   const [suggestion, setSuggestion] = useState(null);
@@ -158,16 +157,16 @@ export default function UserSection({
   const [rescheduleSlotId, setRescheduleSlotId] = useState(null);
   const [rescheduleSubmitting, setRescheduleSubmitting] = useState(false);
 
-  // Bộ lọc đặt lịch (chuyên khoa, bác sĩ, ngày khám & khung giờ)
+  // Bộ lọc đặt lịch (chuyên khoa, ngày khám & khung giờ gộp — tự động phân bổ bác sĩ)
   const [doctors, setDoctors] = useState([]);
-  const [selectedSpecialty, setSelectedSpecialty] = useState('ALL');
-  const [selectedDoctorId, setSelectedDoctorId] = useState('');
+  const [selectedSpecialty, setSelectedSpecialty] = useState('Nội tổng quát');
   const [selectedDate, setSelectedDate] = useState(getTodayISO);
 
-  // Slots trong ngày
+  // Slots trống theo khoa & ngày + dbSlots phục vụ đổi giờ trong Tra cứu
+  const [availableSlots, setAvailableSlots] = useState([]);
   const [dbSlots, setDbSlots] = useState([]);
   const [loadingSlots, setLoadingSlots] = useState(false);
-  const [selectedSlotId, setSelectedSlotId] = useState(null);
+  const [selectedStartTime, setSelectedStartTime] = useState('');
   const [selectedSlotTime, setSelectedSlotTime] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -227,52 +226,44 @@ export default function UserSection({
     }
   }, [preselectedChildId, parentChildren]);
 
+  const loadAvailableSlots = async (dept = selectedSpecialty, dateVal = selectedDate) => {
+    setLoadingSlots(true);
+    try {
+      const res = await slotApi.getAvailable(dept, dateVal);
+      setAvailableSlots(Array.isArray(res.data) ? res.data : []);
+    } catch {
+      setAvailableSlots([]);
+    } finally {
+      setLoadingSlots(false);
+    }
+  };
+
+  useEffect(() => {
+    loadAvailableSlots(selectedSpecialty, selectedDate);
+    setSelectedStartTime('');
+    setSelectedSlotTime('');
+  }, [selectedSpecialty, selectedDate]);
+
   const loadBookingMetadata = async () => {
     setLoadingSlots(true);
     try {
-      const [docsRes, slotsRes, catalogRes] = await Promise.all([
+      const [docsRes, slotsRes, catalogRes, availableRes] = await Promise.all([
         doctorApi.getAll(),
         slotApi.read(),
         catalogApi.getTree().catch(() => ({ data: null })),
+        slotApi.getAvailable(selectedSpecialty, selectedDate).catch(() => ({ data: [] })),
       ]);
       const rawDocs = Array.isArray(docsRes.data) ? docsRes.data : [];
       setDoctors(rawDocs.filter((doc) => isAllowedSpecialty(doc.specialty)));
       setDbSlots(Array.isArray(slotsRes.data) ? slotsRes.data : []);
+      setAvailableSlots(Array.isArray(availableRes.data) ? availableRes.data : []);
 
       const catalogData = catalogRes?.data;
       if (catalogData) {
         const uniqueList = Array.isArray(catalogData.uniqueSymptoms)
           ? catalogData.uniqueSymptoms
           : [];
-        const baseEmergency = Array.isArray(catalogData.emergencySymptoms)
-          ? catalogData.emergencySymptoms
-          : [];
-        const deptEmergency = [];
-        (catalogData.departments || []).forEach((dept) => {
-          (dept.diseases || []).forEach((dis) => {
-            (dis.symptoms || []).forEach((sym) => {
-              if (sym.emergency && sym.name) {
-                deptEmergency.push(sym.name);
-              }
-            });
-          });
-        });
-
-        const mergedEmergency = [];
-        const seenEmergency = new Set();
-        [...baseEmergency, ...deptEmergency].forEach((item) => {
-          const clean = String(item || '').trim();
-          const key = clean.toLowerCase();
-          if (clean && !seenEmergency.has(key)) {
-            seenEmergency.add(key);
-            mergedEmergency.push(clean);
-          }
-        });
-
-        setCatalogEmergencySymptoms(mergedEmergency);
-        setCatalogUniqueSymptoms(
-          uniqueList.filter((item) => !seenEmergency.has(String(item || '').trim().toLowerCase()))
-        );
+        setCatalogUniqueSymptoms(uniqueList);
       }
     } catch (err) {
       showToast?.(err.message || 'Không tải được dữ liệu đặt lịch.', 'error');
@@ -284,10 +275,15 @@ export default function UserSection({
   const loadAllSlots = async () => {
     setLoadingSlots(true);
     try {
-      const res = await slotApi.read();
-      setDbSlots(Array.isArray(res.data) ? res.data : []);
+      const [slotsRes, availableRes] = await Promise.all([
+        slotApi.read(),
+        slotApi.getAvailable(selectedSpecialty, selectedDate).catch(() => ({ data: [] })),
+      ]);
+      setDbSlots(Array.isArray(slotsRes.data) ? slotsRes.data : []);
+      setAvailableSlots(Array.isArray(availableRes.data) ? availableRes.data : []);
     } catch {
       setDbSlots([]);
+      setAvailableSlots([]);
     } finally {
       setLoadingSlots(false);
     }
@@ -308,7 +304,7 @@ export default function UserSection({
   const handleSpecialtyChange = (nextSpec) => {
     setSelectedSpecialty((prev) => {
       if (prev !== nextSpec) {
-        setSelectedSlotId(null);
+        setSelectedStartTime('');
         setSelectedSlotTime('');
       }
       return nextSpec;
@@ -373,62 +369,39 @@ export default function UserSection({
     };
   }, [guestAge, guestAgeMonths, selectedSymptoms, symptomNote]);
 
-  // Danh sách bác sĩ theo chuyên khoa đang chọn + số slot còn trống (chưa qua giờ) trong ngày
-  const doctorsWithAvailability = useMemo(() => {
-    const filteredDocs = doctors.filter((doc) => matchesSpecialty(doc.specialty, selectedSpecialty));
-    return filteredDocs.map((doc) => {
-      const docSlots = dbSlots
-        .filter((slot) => {
-          const slotDate = slot.workDate || slot.date;
-          if (slotDate !== selectedDate || slot.active === false) return false;
-          const slotDocId = slot.doctor?.doctor_id ?? slot.doctor_id;
-          if (slotDocId != null && doc.doctor_id != null) {
-            return Number(slotDocId) === Number(doc.doctor_id);
-          }
-          return slot.doctor?.username && doc.username && slot.doctor.username === doc.username;
-        })
-        .sort((a, b) => String(a.startTime || '').localeCompare(String(b.startTime || '')));
-
-      const availableCount = docSlots.filter(
-        (s) => s.book !== true && !isSlotInPast(s.workDate || s.date, s.startTime)
-      ).length;
-      return {
-        ...doc,
-        daySlots: docSlots,
-        availableCount,
-      };
+  // Nhóm khung giờ còn trống theo 3 buổi: Sáng (07:30-12:00), Chiều (12:00-18:00), Tối (18:00-20:00)
+  const groupedAvailableSlots = useMemo(() => {
+    const groups = {
+      MORNING: [],
+      AFTERNOON: [],
+      EVENING: [],
+    };
+    availableSlots.forEach((opt) => {
+      const start = formatTimeShort(opt.startTime);
+      const end = formatTimeShort(opt.endTime);
+      if (start === '--:--' || isSlotInPast(selectedDate, start)) {
+        return;
+      }
+      const sessionKey =
+        opt.session ||
+        (start < '12:00' ? 'MORNING' : start < '18:00' ? 'AFTERNOON' : 'EVENING');
+      if (!groups[sessionKey]) {
+        groups[sessionKey] = [];
+      }
+      groups[sessionKey].push({
+        startTime: start,
+        endTime: end,
+        availableCount: Number(opt.availableCount || 0),
+        session: sessionKey,
+      });
     });
-  }, [doctors, dbSlots, selectedSpecialty, selectedDate]);
+    return groups;
+  }, [availableSlots, selectedDate]);
 
-  // Tự động chọn bác sĩ phù hợp khi đổi khoa hoặc đổi ngày
-  useEffect(() => {
-    if (doctorsWithAvailability.length === 0) {
-      setSelectedDoctorId('');
-      setSelectedSlotId(null);
-      setSelectedSlotTime('');
-      return;
-    }
-    const currentExists = doctorsWithAvailability.some(
-      (d) => String(d.doctor_id) === String(selectedDoctorId)
-    );
-    if (!currentExists) {
-      const preferred =
-        doctorsWithAvailability.find((d) => d.availableCount > 0) || doctorsWithAvailability[0];
-      setSelectedDoctorId(String(preferred.doctor_id));
-      setSelectedSlotId(null);
-      setSelectedSlotTime('');
-    }
-  }, [doctorsWithAvailability, selectedDoctorId]);
-
-  const selectedDoctorEntry = useMemo(
-    () => doctorsWithAvailability.find((d) => String(d.doctor_id) === String(selectedDoctorId)) || null,
-    [doctorsWithAvailability, selectedDoctorId]
-  );
-
-  const selectedDoctorSlots = useMemo(
-    () => (selectedDoctorEntry ? selectedDoctorEntry.daySlots : []),
-    [selectedDoctorEntry]
-  );
+  const totalAvailableSlotCount =
+    groupedAvailableSlots.MORNING.length +
+    groupedAvailableSlots.AFTERNOON.length +
+    groupedAvailableSlots.EVENING.length;
 
   const handleBookAppointment = async (e) => {
     e.preventDefault();
@@ -458,20 +431,16 @@ export default function UserSection({
       showToast?.('Vui lòng tick ít nhất một triệu chứng hoặc nhập mô tả triệu chứng.', 'error');
       return;
     }
-    if (!selectedDoctorId) {
-      showToast?.('Vui lòng chọn bác sĩ khám.', 'error');
-      return;
-    }
-    if (!selectedSlotId) {
+    if (!selectedStartTime) {
       showToast?.('Vui lòng chọn ngày và khung giờ khám còn trống.', 'error');
       return;
     }
 
     const combinedReason = [...selectedSymptoms, symptomNote.trim()].filter(Boolean).join(', ');
     const resolvedSpecialty =
-      selectedSpecialty !== 'ALL'
+      selectedSpecialty && selectedSpecialty !== 'ALL'
         ? selectedSpecialty
-        : selectedDoctorEntry?.specialty || suggestion?.suggestedDepartment || 'Nội tổng quát';
+        : suggestion?.suggestedDepartment || (parsedAge < 16 ? 'Nhi' : 'Nội tổng quát');
 
     const payload = {
       patientName: guestName.trim(),
@@ -482,10 +451,9 @@ export default function UserSection({
       phone: guestPhone.trim(),
       email: guestEmail.trim() || null,
       specialty: resolvedSpecialty,
-      doctorId: Number(selectedDoctorId),
+      department: resolvedSpecialty,
       date: selectedDate,
-      startTime: selectedSlotTime.split(' - ')[0],
-      slotId: Number(selectedSlotId),
+      startTime: selectedStartTime,
       symptoms: selectedSymptoms,
       reason: combinedReason,
     };
@@ -502,8 +470,6 @@ export default function UserSection({
       const bookedData = res.data || {};
       const resolvedDoctor = bookedData.doctorUsername
         ? `BS. ${bookedData.doctorUsername}`
-        : selectedDoctorEntry?.username
-        ? `BS. ${selectedDoctorEntry.username}`
         : 'Hệ thống sắp xếp';
       const slotTimeLabel = selectedSlotTime || formatTimeShort(bookedData.startTime);
 
@@ -556,7 +522,7 @@ export default function UserSection({
       setGuestEmail('');
       setSelectedSymptoms([]);
       setSymptomNote('');
-      setSelectedSlotId(null);
+      setSelectedStartTime('');
       setSelectedSlotTime('');
       await loadAllSlots();
       showToast?.(
@@ -566,7 +532,7 @@ export default function UserSection({
       );
     } catch (err) {
       showToast?.(err.message || 'Không thể đặt lịch khám.', 'error');
-      setSelectedSlotId(null);
+      setSelectedStartTime('');
       setSelectedSlotTime('');
       await loadAllSlots();
     } finally {
@@ -745,7 +711,7 @@ export default function UserSection({
           <p className="page-subtitle">
             {isLookupView
               ? 'Nhập số điện thoại và mã lịch hẹn để kiểm tra trạng thái hoặc hủy lịch'
-              : 'Nhập tuổi, chọn triệu chứng để gợi ý khoa phù hợp, rồi chọn bác sĩ và khung giờ khám'}
+              : 'Chọn chuyên khoa, ngày khám và khung giờ phù hợp — hệ thống tự động sắp xếp bác sĩ khám'}
           </p>
         </div>
 
@@ -991,10 +957,10 @@ export default function UserSection({
               </div>
             </div>
 
-            {/* Tick triệu chứng & phát hiện dấu hiệu nguy hiểm */}
+            {/* Tick triệu chứng & Lý do khám */}
             <div className="symptom-chips-box">
               <div className="symptom-chips-label">
-                Tick các triệu chứng đang gặp (dùng để gợi ý khoa và phát hiện dấu hiệu nguy hiểm)
+                Tick các triệu chứng đang gặp hoặc nhập lý do khám (dùng để gợi ý chuyên khoa phù hợp)
               </div>
 
               {catalogUniqueSymptoms.length > 0 && (
@@ -1018,33 +984,6 @@ export default function UserSection({
                 </div>
               )}
 
-              {catalogEmergencySymptoms.length > 0 && (
-                <div style={{ marginTop: '14px' }}>
-                  <div className="symptom-emergency-heading">
-                    <AlertTriangle size={15} />
-                    <span>Dấu hiệu nguy hiểm (nếu có, cần đi cấp cứu ngay)</span>
-                  </div>
-                  <div className="symptom-checkbox-grid">
-                    {catalogEmergencySymptoms.map((symName) => {
-                      const checked = selectedSymptoms.includes(symName);
-                      return (
-                        <label
-                          key={symName}
-                          className={`symptom-check-item is-emergency ${checked ? 'checked' : ''}`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => toggleSymptom(symName)}
-                          />
-                          <span>{symName}</span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
               <div className="form-field" style={{ marginTop: '14px' }}>
                 <label className="form-label" htmlFor="patientSymptomInput">
                   Mô tả thêm triệu chứng / ghi chú cho bác sĩ
@@ -1060,29 +999,6 @@ export default function UserSection({
                 />
               </div>
             </div>
-
-            {/* Cảnh báo cấp cứu ngay nếu có dấu hiệu nguy hiểm */}
-            {suggestion?.hasEmergencyWarning && (
-              <div
-                className="inline-alert inline-alert-danger"
-                role="alert"
-                style={{ marginBottom: '16px' }}
-              >
-                <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
-                <div>
-                  <div style={{ fontWeight: 700, marginBottom: '4px' }}>
-                    {suggestion.emergencyMessage}
-                  </div>
-                  {Array.isArray(suggestion.matchedEmergencySymptoms) &&
-                    suggestion.matchedEmergencySymptoms.length > 0 && (
-                      <div>
-                        Dấu hiệu ghi nhận:{' '}
-                        <strong>{suggestion.matchedEmergencySymptoms.join(', ')}</strong>
-                      </div>
-                    )}
-                </div>
-              </div>
-            )}
 
             {/* Gợi ý khoa phù hợp (theo tuổi trước, không tự chẩn đoán) */}
             {(suggestion?.suggestedDepartment || suggestLoading) && (
@@ -1110,7 +1026,7 @@ export default function UserSection({
             <div className="form-grid-2">
               <div className="form-field">
                 <label className="form-label" htmlFor="patientSpecialtySelect">
-                  Chuyên khoa
+                  Chuyên khoa *
                 </label>
                 <select
                   id="patientSpecialtySelect"
@@ -1118,7 +1034,6 @@ export default function UserSection({
                   value={selectedSpecialty}
                   onChange={(e) => handleSpecialtyChange(e.target.value)}
                 >
-                  <option value="ALL">Tất cả chuyên khoa (Nội tổng quát &amp; Nhi)</option>
                   {specialtyOptions.map((spec) => (
                     <option key={spec} value={spec}>
                       {spec}
@@ -1129,7 +1044,7 @@ export default function UserSection({
 
               <div className="form-field">
                 <label className="form-label" htmlFor="patientDateInput">
-                  Ngày khám
+                  Ngày khám *
                 </label>
                 <input
                   id="patientDateInput"
@@ -1139,7 +1054,7 @@ export default function UserSection({
                   value={selectedDate}
                   onChange={(e) => {
                     setSelectedDate(e.target.value);
-                    setSelectedSlotId(null);
+                    setSelectedStartTime('');
                     setSelectedSlotTime('');
                   }}
                   required
@@ -1147,131 +1062,72 @@ export default function UserSection({
               </div>
             </div>
 
-            {/* Chọn bác sĩ */}
-            <div style={{ marginTop: '20px' }}>
-              <div className="card-header" style={{ marginBottom: '12px' }}>
-                <h2 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <UserCheck size={17} color="#0284C7" />
-                  <span>Chọn bác sĩ ({doctorsWithAvailability.length})</span>
-                </h2>
-              </div>
-
-              {loadingSlots ? (
-                <div className="empty-box">Đang tải danh sách bác sĩ...</div>
-              ) : doctorsWithAvailability.length === 0 ? (
-                <div className="empty-box">Hiện chưa có bác sĩ thuộc chuyên khoa này.</div>
-              ) : (
-                <div className="doctor-picker-grid">
-                  {doctorsWithAvailability.map((doc) => {
-                    const isPicked = String(selectedDoctorId) === String(doc.doctor_id);
-                    return (
-                      <button
-                        key={doc.doctor_id}
-                        type="button"
-                        className={`doctor-picker-card ${isPicked ? 'active' : ''}`}
-                        onClick={() => {
-                          setSelectedDoctorId(String(doc.doctor_id));
-                          setSelectedSlotId(null);
-                          setSelectedSlotTime('');
-                        }}
-                      >
-                        <div className="doctor-picker-name">BS. {doc.username}</div>
-                        <div className="doctor-picker-meta">
-                          {doc.specialty} · Phòng {doc.room_number || '--'}
-                        </div>
-                        <div
-                          className={`doctor-picker-slots ${
-                            doc.availableCount > 0 ? 'has-slots' : 'no-slots'
-                          }`}
-                        >
-                          {doc.availableCount > 0
-                            ? `Còn ${doc.availableCount} khung giờ trống`
-                            : 'Chưa có giờ trống ngày này'}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* Danh sách khung giờ của bác sĩ đã chọn */}
+            {/* Danh sách khung giờ gộp theo buổi (07:30 - 20:00) — tự động phân bổ bác sĩ */}
             <div style={{ marginTop: '24px' }}>
               <div className="card-header">
-                <h2 className="card-title">
-                  Khung giờ khám{selectedDoctorEntry ? ` — BS. ${selectedDoctorEntry.username}` : ''} ({formatDateVN(selectedDate)})
-                </h2>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap' }}>
-                  <div className="slot-legend">
-                    <span className="legend-item">
-                      <span className="legend-dot available"></span>
-                      <span>Còn trống</span>
-                    </span>
-                    <span className="legend-item">
-                      <span className="legend-dot selected"></span>
-                      <span>Đang chọn</span>
-                    </span>
-                    <span className="legend-item">
-                      <span className="legend-dot booked"></span>
-                      <span>Đã đặt</span>
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={loadBookingMetadata}
-                    disabled={loadingSlots}
-                  >
-                    <RefreshCw size={14} />
-                    <span>Cập nhật giờ trống</span>
-                  </button>
+                <div>
+                  <h2 className="card-title">
+                    Khung giờ khám khoa {selectedSpecialty} ({formatDateVN(selectedDate)})
+                  </h2>
+                  <p className="td-muted" style={{ marginTop: '2px' }}>
+                    Hệ thống sẽ tự động phân bổ bác sĩ phù hợp còn trống trong khung giờ bạn chọn (07:30 – 20:00).
+                  </p>
                 </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => loadAvailableSlots(selectedSpecialty, selectedDate)}
+                  disabled={loadingSlots}
+                >
+                  <RefreshCw size={14} />
+                  <span>Cập nhật giờ trống</span>
+                </button>
               </div>
 
               {loadingSlots ? (
                 <div className="empty-box">Đang tải khung giờ khám...</div>
-              ) : !selectedDoctorEntry ? (
-                <div className="empty-box">Vui lòng chọn bác sĩ để xem khung giờ khám.</div>
-              ) : selectedDoctorSlots.length === 0 ? (
+              ) : totalAvailableSlotCount === 0 ? (
                 <div className="empty-box">
-                  BS. {selectedDoctorEntry.username} chưa mở khung giờ khám trong ngày {formatDateVN(selectedDate)}.
+                  Chưa còn khung giờ trống nào cho khoa {selectedSpecialty} trong ngày{' '}
+                  {formatDateVN(selectedDate)}. Vui lòng chọn ngày khác.
                 </div>
               ) : (
-                <div className="slots-grid">
-                  {selectedDoctorSlots.map((slot) => {
-                    const slotId = slot.DoctorSlot_Id || slot.doctorSlot_Id || slot.id;
-                    const start = formatTimeShort(slot.startTime);
-                    const end = formatTimeShort(slot.endTime);
-                    const timeKey = `${start} - ${end}`;
-                    const isBooked = slot.book === true;
-                    const isPast = isSlotInPast(slot.workDate || slot.date, slot.startTime);
-                    const isDisabled = isBooked || isPast;
-                    const isSelected = !isDisabled && String(selectedSlotId) === String(slotId);
-
+                <div className="patient-sessions-stack">
+                  {[
+                    { key: 'MORNING', label: 'Buổi Sáng (07:30 – 12:00)' },
+                    { key: 'AFTERNOON', label: 'Buổi Chiều (12:00 – 18:00)' },
+                    { key: 'EVENING', label: 'Buổi Tối (18:00 – 20:00)' },
+                  ].map((section) => {
+                    const list = groupedAvailableSlots[section.key] || [];
+                    if (list.length === 0) return null;
                     return (
-                      <button
-                        key={slotId}
-                        type="button"
-                        disabled={isDisabled}
-                        className={`slot-btn ${isDisabled ? 'booked' : ''} ${
-                          isSelected ? 'selected' : ''
-                        }`}
-                        onClick={() => {
-                          setSelectedSlotId(slotId);
-                          setSelectedSlotTime(timeKey);
-                        }}
-                      >
-                        <span className="slot-time">{timeKey}</span>
-                        <span className="slot-state">
-                          {isBooked
-                            ? 'Đã đặt'
-                            : isPast
-                            ? 'Đã qua giờ'
-                            : isSelected
-                            ? 'Đang chọn'
-                            : 'Còn trống'}
-                        </span>
-                      </button>
+                      <div key={section.key} className="patient-session-group">
+                        <div className="patient-session-title">{section.label}</div>
+                        <div className="slots-grid">
+                          {list.map((opt) => {
+                            const timeKey = `${opt.startTime} - ${opt.endTime}`;
+                            const isSelected = selectedStartTime === opt.startTime;
+                            return (
+                              <button
+                                key={`${opt.startTime}-${opt.endTime}`}
+                                type="button"
+                                className={`slot-btn ${isSelected ? 'selected' : ''}`}
+                                onClick={() => {
+                                  setSelectedStartTime(opt.startTime);
+                                  setSelectedSlotTime(timeKey);
+                                }}
+                              >
+                                <span className="slot-time">{timeKey}</span>
+                                <span className="slot-state">
+                                  {isSelected
+                                    ? 'Đang chọn'
+                                    : `Còn ${opt.availableCount} chỗ trống`}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
                     );
                   })}
                 </div>
@@ -1283,7 +1139,7 @@ export default function UserSection({
               <button
                 type="submit"
                 className="btn btn-primary"
-                disabled={submitting || !selectedSlotId || !selectedDoctorId}
+                disabled={submitting || !selectedStartTime}
               >
                 {submitting ? 'Đang gửi lịch...' : 'Xác nhận đặt lịch'}
               </button>

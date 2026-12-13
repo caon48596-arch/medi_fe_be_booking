@@ -13,6 +13,7 @@ import lombok.NoArgsConstructor;
 public class BookingRequest {
     private String username;
     private String specialty;
+    private String department;
     private LocalDate date;
     private String reason;
     private List<String> symptoms;
@@ -27,4 +28,11 @@ public class BookingRequest {
     private Double weightKg;
     private String phone;
     private String email;
+
+    public String getEffectiveSpecialty() {
+        if (specialty != null && !specialty.isBlank()) {
+            return specialty.trim();
+        }
+        return (department != null && !department.isBlank()) ? department.trim() : null;
+    }
 }

@@ -102,7 +102,8 @@ public class AppoinmentService {
     }
 
     public Appoinment bookAppointment(BookingRequest bookingRequest) {
-        log.info("User {} đang đặt lịch với chuyên khoa: {}", bookingRequest.getUsername(), bookingRequest.getSpecialty());
+        String effectiveSpecialty = bookingRequest.getEffectiveSpecialty();
+        log.info("User {} đang đặt lịch với chuyên khoa: {}", bookingRequest.getUsername(), effectiveSpecialty);
 
         if (bookingRequest.getWeightKg() != null && bookingRequest.getWeightKg() <= 0) {
             throw new RuntimeException("Cân nặng phải lớn hơn 0");
@@ -137,6 +138,11 @@ public class AppoinmentService {
         if (requestedDate != null) {
             validateNotInPast(requestedDate, requestedStartTime);
         }
+        if (requestedStartTime != null
+                && (requestedStartTime.isBefore(DoctorSlotsService.CLINIC_OPEN_TIME)
+                        || !requestedStartTime.isBefore(DoctorSlotsService.CLINIC_CLOSE_TIME))) {
+            throw new RuntimeException("Khung giờ khám chỉ được phép từ 07:30 đến 20:00");
+        }
 
         DoctorSlot doctorSlot;
         if (bookingRequest.getSlotId() != null) {
@@ -151,9 +157,12 @@ public class AppoinmentService {
             if (slotDate != null) {
                 validateNotInPast(slotDate, doctorSlot.getStartTime());
             }
+            if (doctorSlot.getStartTime() != null && doctorSlot.getEndTime() != null) {
+                DoctorSlotsService.validateOperatingHours(doctorSlot.getStartTime(), doctorSlot.getEndTime());
+            }
         } else if (requestedDate != null && requestedStartTime != null) {
             doctorSlot = doctorSlotsService
-                    .findAndOccupyMatchingSlot(bookingRequest.getSpecialty(), requestedDate, requestedStartTime)
+                    .findAndOccupyMatchingSlot(effectiveSpecialty, requestedDate, requestedStartTime)
                     .orElseThrow(() -> new RuntimeException("Không còn khung giờ khám trống phù hợp"));
         } else {
             throw new RuntimeException("Vui lòng chọn khung giờ khám (slotId hoặc ngày và giờ bắt đầu)");

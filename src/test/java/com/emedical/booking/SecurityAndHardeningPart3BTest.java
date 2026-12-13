@@ -78,18 +78,19 @@ class SecurityAndHardeningPart3BTest {
 
     private MockHttpSession registerAndLoginParent(String username) throws Exception {
         otpService.clearRateLimits();
+        String phone = "09" + String.format("%08d", Math.abs(username.hashCode() + (int) System.nanoTime()) % 100000000);
         mockMvc.perform(post("/api/user/register")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
                                   "username": "%s",
                                   "fullName": "Phụ huynh %s",
-                                  "phone": "0912345678",
+                                  "phone": "%s",
                                   "email": "%s@test.vn",
                                   "password": "secret123",
                                   "confirmPassword": "secret123"
                                 }
-                                """.formatted(username, username, username)))
+                                """.formatted(username, username, phone, username)))
                 .andExpect(status().isOk());
 
         return loginUserSession(username, "secret123");
@@ -173,7 +174,8 @@ class SecurityAndHardeningPart3BTest {
     @Test
     void check1And2_ChildDobComputesAgeOnExamDate_IgnoresClientAge_AndBlocksFutureDob() throws Exception {
         String suffix = String.valueOf(System.nanoTime());
-        MockHttpSession parentSession = registerAndLoginParent("p_dob_" + suffix);
+        String parentUser = "p_dob_" + suffix;
+        MockHttpSession parentSession = registerAndLoginParent(parentUser);
         LocalDate todayVn = LocalDate.now(AppoinmentService.CLINIC_ZONE);
 
         // 2. Chặn ngày sinh ở tương lai khi tạo & sửa
@@ -263,6 +265,8 @@ class SecurityAndHardeningPart3BTest {
         long appointmentId = objectMapper.readTree(bookRes.getResponse().getContentAsString())
                 .path("data").path("appoinments_id").asLong();
 
+        String parentPhone = userRepository.findByUsername(parentUser).orElseThrow().getPhone();
+
         // Đổi lịch sang ngày +10 (lúc này bé đã 16 tuổi):
         // Đổi sang bác sĩ Nhi -> bị chặn 400 vì ngày khám mới đã đủ 16 tuổi
         mockMvc.perform(post("/api/appointment/public/reschedule")
@@ -270,10 +274,10 @@ class SecurityAndHardeningPart3BTest {
                         .content("""
                                 {
                                   "appointmentId": %d,
-                                  "phone": "0912345678",
+                                  "phone": "%s",
                                   "newSlotId": %d
                                 }
-                                """.formatted(appointmentId, pedSlotDay10.getDoctorSlot_Id())))
+                                """.formatted(appointmentId, parentPhone, pedSlotDay10.getDoctorSlot_Id())))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value(containsString("từ 16 tuổi trở lên")));
 
@@ -283,10 +287,10 @@ class SecurityAndHardeningPart3BTest {
                         .content("""
                                 {
                                   "appointmentId": %d,
-                                  "phone": "0912345678",
+                                  "phone": "%s",
                                   "newSlotId": %d
                                 }
-                                """.formatted(appointmentId, intSlotDay10.getDoctorSlot_Id())))
+                                """.formatted(appointmentId, parentPhone, intSlotDay10.getDoctorSlot_Id())))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.patientAge").value(16))
                 .andExpect(jsonPath("$.data.doctorUsername").value(intDoc.getUsername()));
@@ -303,13 +307,13 @@ class SecurityAndHardeningPart3BTest {
                                 {
                                   "username": "%s",
                                   "fullName": "Attacker",
-                                  "phone": "0912345678",
+                                  "phone": "098%s",
                                   "email": "%s@test.vn",
                                   "password": "secret123",
                                   "confirmPassword": "secret123",
                                   "role": "ROLE_ADMIN"
                                 }
-                                """.formatted(username, username)))
+                                """.formatted(username, suffix.substring(Math.max(0, suffix.length() - 7)), username)))
                 .andExpect(status().isOk());
 
         User saved = userRepository.findByUsername(username).orElseThrow();
@@ -332,12 +336,12 @@ class SecurityAndHardeningPart3BTest {
                                 {
                                   "username": "%s",
                                   "fullName": "OTP User",
-                                  "phone": "0912345678",
+                                  "phone": "097%s",
                                   "email": "%s@test.vn",
                                   "password": "secret123",
                                   "confirmPassword": "secret123"
                                 }
-                                """.formatted(username, username)))
+                                """.formatted(username, suffix.substring(Math.max(0, suffix.length() - 7)), username)))
                 .andExpect(status().isOk());
 
         // 1. Khi gửi mail không thành công / chưa bật SMTP, API KHÔNG trả OTP trong body hoặc message

@@ -89,6 +89,32 @@ class BackendSolidApiContractTest {
         doctorRepository.deleteAll();
     }
 
+    private MockHttpSession createAdminSession() throws Exception {
+        String suffix = String.valueOf(System.nanoTime());
+        String adminUser = "admin_contract_" + suffix;
+        userRepository.save(User.builder()
+                .username(adminUser)
+                .password(passwordEncoder.encode("adminpass123"))
+                .email(adminUser + "@hospital.vn")
+                .phone("090" + String.format("%07d", Math.abs(adminUser.hashCode()) % 10000000))
+                .full_name("Admin Contract")
+                .role("ROLE_ADMIN")
+                .active(true)
+                .build());
+        mockMvc.perform(post("/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"%s\",\"password\":\"adminpass123\"}".formatted(adminUser)))
+                .andExpect(status().isOk());
+        int otp = userService.getLoginOtp(adminUser);
+        MockHttpSession session = new MockHttpSession();
+        mockMvc.perform(post("/auth/verify-login-otp")
+                        .session(session)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"%s\",\"otp\":%d}".formatted(adminUser, otp)))
+                .andExpect(status().isOk());
+        return session;
+    }
+
     @Test
     void fullFrontendApiContract_AuthSlotsBookingCancelReassignAndMedicalRecords() throws Exception {
         // 1. Register Patient (FE contract: /user/register with confirePassword)
@@ -147,7 +173,9 @@ class BackendSolidApiContractTest {
                 .andExpect(jsonPath("$.data.full_name").value("Bệnh Nhân FE"));
 
         // 3. Register 2 Doctors in same specialty for slot & reassignment tests
+        MockHttpSession adminSession = createAdminSession();
         MvcResult doc1Res = mockMvc.perform(post("/doctor/register")
+                        .session(adminSession)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -168,6 +196,7 @@ class BackendSolidApiContractTest {
                 .path("data").path("doctor_id").asLong();
 
         MvcResult doc2Res = mockMvc.perform(post("/doctor/register")
+                        .session(adminSession)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -345,9 +374,10 @@ class BackendSolidApiContractTest {
                                   "specialty": "Nội tổng quát",
                                   "date": "%s",
                                   "startTime": "08:00",
+                                  "slotId": %d,
                                   "reason": "Tái khám cùng khung giờ sau khi bác sĩ khám xong"
                                 }
-                                """.formatted(today)))
+                                """.formatted(today, slot1Id)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("PENDING"))
                 .andReturn();
@@ -447,7 +477,9 @@ class BackendSolidApiContractTest {
     @Test
     void publicBookingAndReschedule_AtomicallySwapsSlots() throws Exception {
         // Register doctor & login
+        MockHttpSession adminSession = createAdminSession();
         MvcResult docReg = mockMvc.perform(post("/doctor/register")
+                        .session(adminSession)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -551,7 +583,9 @@ class BackendSolidApiContractTest {
 
     @Test
     void doctorSlotOwnership_BlocksCrossDoctorUpdateAndDelete_AndSpecialtyValidation() throws Exception {
+        MockHttpSession regAdminSession = createAdminSession();
         mockMvc.perform(post("/doctor/register")
+                        .session(regAdminSession)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -566,6 +600,7 @@ class BackendSolidApiContractTest {
                 .andExpect(jsonPath("$.success").value(false));
 
         MvcResult docARes = mockMvc.perform(post("/doctor/register")
+                        .session(regAdminSession)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -584,6 +619,7 @@ class BackendSolidApiContractTest {
                 .path("data").path("doctor_id").asLong();
 
         mockMvc.perform(post("/doctor/register")
+                        .session(regAdminSession)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {

@@ -16,8 +16,11 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpSession;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+
+import com.emedical.booking.entity.User;
 
 import com.emedical.booking.repository.AppoinmentRepository;
 import com.emedical.booking.repository.ChildProfileRepository;
@@ -76,6 +79,9 @@ class Ec2ApiAndProxyCompatibilityTest {
 
     @Autowired
     private OtpService otpService;
+
+    @Autowired
+    private PasswordEncoder passwordEncoder;
 
     @BeforeEach
     void cleanDb() {
@@ -193,8 +199,31 @@ class Ec2ApiAndProxyCompatibilityTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.username").value("ec2_patient"));
 
-        // 3. Đăng ký bác sĩ & tạo ca trực qua /api/doctor/* và /api/doctor-slots/*
+        // 3. Đăng ký bác sĩ (qua Admin) & tạo ca trực qua /api/doctor/* và /api/doctor-slots/*
+        otpService.clearRateLimits();
+        userRepository.save(User.builder()
+                .username("ec2_admin")
+                .password(passwordEncoder.encode("adminpass"))
+                .email("ec2_admin@hospital.vn")
+                .phone("0908887776")
+                .full_name("EC2 Admin")
+                .role("ROLE_ADMIN")
+                .active(true)
+                .build());
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"ec2_admin\",\"password\":\"adminpass\"}"))
+                .andExpect(status().isOk());
+        int adminOtp = userService.getLoginOtp("ec2_admin");
+        MockHttpSession adminSession = new MockHttpSession();
+        mockMvc.perform(post("/api/auth/verify-login-otp")
+                        .session(adminSession)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"ec2_admin\",\"otp\":%d}".formatted(adminOtp)))
+                .andExpect(status().isOk());
+
         MvcResult docRes = mockMvc.perform(post("/api/doctor/register")
+                        .session(adminSession)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {

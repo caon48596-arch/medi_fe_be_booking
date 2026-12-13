@@ -74,7 +74,6 @@ public class SecurityConfig {
                                 "/user/verify-login-otp", "/api/user/verify-login-otp",
                                 "/user/login", "/api/user/login",
                                 "/user/logout", "/api/user/logout",
-                                "/doctor/register", "/api/doctor/register",
                                 "/doctor/verify-otp", "/api/doctor/verify-otp",
                                 "/doctor/verify-login-otp", "/api/doctor/verify-login-otp",
                                 "/doctor/login", "/api/doctor/login",
@@ -84,11 +83,12 @@ public class SecurityConfig {
                                 "/doctor/all", "/api/doctor/all",
                                 "/doctor/*/slots", "/api/doctor/*/slots",
                                 "/doctor-slots/read", "/api/doctor-slots/read",
+                                "/doctor-slots/available", "/api/doctor-slots/available",
                                 "/catalog/**", "/api/catalog/**",
                                 "/appointment/public/**", "/api/appointment/public/**")
                         .permitAll()
 
-                        .requestMatchers("/admin/**", "/api/admin/**").hasRole("ADMIN")
+                        .requestMatchers("/admin/**", "/api/admin/**", "/doctor/register", "/api/doctor/register").hasRole("ADMIN")
                         .requestMatchers("/user/all", "/api/user/all", "/user/deleteUser/**", "/api/user/deleteUser/**").hasRole("ADMIN")
                         .requestMatchers("/children/**", "/api/children/**").hasAnyRole("USER", "DOCTOR", "ADMIN")
                         .requestMatchers("/health-metrics/**", "/api/health-metrics/**").hasAnyRole("USER", "DOCTOR", "ADMIN")

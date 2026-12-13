@@ -213,6 +213,14 @@ export const slotApi = {
     createClient().get('/api/doctor-slots/read', {
       params: doctorId ? { doctorId } : {},
     }),
+  getAvailable: (department, date) =>
+    createClient().get('/api/doctor-slots/available', {
+      params: {
+        ...(department && department !== 'ALL' ? { department } : {}),
+        date,
+      },
+    }),
+  batchSync: (data) => createClient().post('/api/doctor-slots/batch-sync', data),
   update: (data) => createClient().put('/api/doctor-slots/update', data),
   delete: (doctorSlotId) =>
     createClient().delete(`/api/doctor-slots/delete/${doctorSlotId}`),

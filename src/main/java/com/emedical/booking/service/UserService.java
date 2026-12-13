@@ -33,6 +33,9 @@ public class UserService {
     private final OtpService otpService;
     private final AppoinmentService appoinmentService;
 
+    private static final String VN_PHONE_REGEX = "^0[35789]\\d{8}$";
+    private static final String EMAIL_REGEX = "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$";
+
     public User register(RegisterRequest registerRequest) {
         if (registerRequest.getUsername() == null || registerRequest.getUsername().isBlank()) {
             throw new RuntimeException("Tên đăng nhập không được để trống");
@@ -46,16 +49,35 @@ public class UserService {
             throw new RuntimeException("Tài khoản " + username + " đã được sử dụng.");
         }
 
+        if (registerRequest.getPassword() == null || registerRequest.getPassword().isBlank()) {
+            throw new RuntimeException("Mật khẩu không được để trống");
+        }
+
         String confirmPassword = registerRequest.getEffectiveConfirmPassword();
-        if (registerRequest.getPassword() == null || !registerRequest.getPassword().equals(confirmPassword)) {
+        if (confirmPassword != null && !confirmPassword.isBlank()
+                && !registerRequest.getPassword().equals(confirmPassword)) {
             throw new RuntimeException("Mật khẩu xác nhận không khớp");
         }
 
-        if (registerRequest.getEmail() == null || registerRequest.getEmail().isBlank()) {
-            throw new RuntimeException("Email không được để trống");
+        String phone = parsePhoneDigits(registerRequest.getPhone());
+        if (phone == null || !phone.matches(VN_PHONE_REGEX)) {
+            throw new RuntimeException("Số điện thoại không hợp lệ (cần đúng 10 số Việt Nam, bắt đầu bằng 03/05/07/08/09)");
+        }
+        if (userRepository.existsByPhone(phone)) {
+            throw new RuntimeException("Số điện thoại đã được sử dụng");
         }
 
-        String phone = parsePhoneDigits(registerRequest.getPhone());
+        String rawEmail = registerRequest.getEmail();
+        String email = (rawEmail != null && !rawEmail.isBlank()) ? rawEmail.trim() : null;
+        if (email != null) {
+            if (!email.matches(EMAIL_REGEX)) {
+                throw new RuntimeException("Định dạng email không hợp lệ");
+            }
+            if (userRepository.existsByEmailIgnoreCase(email)) {
+                throw new RuntimeException("Email đã được sử dụng");
+            }
+        }
+
         String fullName = (registerRequest.getFullName() != null && !registerRequest.getFullName().isBlank())
                 ? registerRequest.getFullName().trim()
                 : username;
@@ -63,7 +85,7 @@ public class UserService {
         User user = User.builder()
                 .username(username)
                 .password(passwordEncoder.encode(registerRequest.getPassword()))
-                .email(registerRequest.getEmail().trim())
+                .email(email)
                 .full_name(fullName)
                 .phone(phone)
                 .address(registerRequest.getAddress())
@@ -74,6 +96,14 @@ public class UserService {
         User savedUser = userRepository.save(user);
         log.info("Đăng ký thành công tài khoản bệnh nhân ID #{}: {}", savedUser.getUser_id(), savedUser.getUsername());
         return savedUser;
+    }
+
+    public User authenticateWithoutOtp(LoginRequest loginRequest) {
+        return authenticateCredentials(loginRequest);
+    }
+
+    public Optional<User> findByLoginIdentifier(String identifier) {
+        return findByUsernameOrEmail(identifier);
     }
 
     public User validateCredentialsAndCreateOtp(LoginRequest loginRequest) {
@@ -217,8 +247,23 @@ public class UserService {
     }
 
     private Optional<User> findByUsernameOrEmail(String identifier) {
-        return userRepository.findByUsername(identifier)
-                .or(() -> userRepository.findByEmailIgnoreCase(identifier));
+        if (identifier == null || identifier.isBlank()) {
+            return Optional.empty();
+        }
+        String trimmed = identifier.trim();
+        Optional<User> byUsername = userRepository.findByUsername(trimmed);
+        if (byUsername.isPresent()) {
+            return byUsername;
+        }
+        Optional<User> byEmail = userRepository.findByEmailIgnoreCase(trimmed);
+        if (byEmail.isPresent()) {
+            return byEmail;
+        }
+        String digits = parsePhoneDigits(trimmed);
+        if (digits != null && digits.matches(VN_PHONE_REGEX)) {
+            return userRepository.findByPhone(digits);
+        }
+        return Optional.empty();
     }
 
     private String parsePhoneDigits(String rawPhone) {

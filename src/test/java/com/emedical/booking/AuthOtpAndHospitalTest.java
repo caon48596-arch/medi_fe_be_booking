@@ -188,6 +188,7 @@ public class AuthOtpAndHospitalTest {
         userReq.setPassword("pass123");
         userReq.setConfirmPassword("pass123");
         userReq.setEmail("me_bong@example.com");
+        userReq.setPhone("0981112223");
         userReq.setFullName("Lê Thị Bông");
         User user = userService.register(userReq);
 
@@ -231,6 +232,7 @@ public class AuthOtpAndHospitalTest {
         userReq.setPassword("pass123");
         userReq.setConfirmPassword("pass123");
         userReq.setEmail("patient_hourly@example.com");
+        userReq.setPhone("0981112224");
         userReq.setFullName("Trần Thị Giờ");
         userService.register(userReq);
 

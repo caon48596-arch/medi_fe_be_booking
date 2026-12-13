@@ -58,18 +58,19 @@ class ParentChildProfilePart3BTest {
 
     private MockHttpSession registerAndLoginParent(String username) throws Exception {
         otpService.clearRateLimits();
+        String phone = "09" + String.format("%08d", Math.abs(username.hashCode() + (int) System.nanoTime()) % 100000000);
         mockMvc.perform(post("/api/user/register")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
                                   "username": "%s",
                                   "fullName": "Phụ huynh %s",
-                                  "phone": "0912345678",
+                                  "phone": "%s",
                                   "email": "%s@test.vn",
                                   "password": "secret123",
                                   "confirmPassword": "secret123"
                                 }
-                                """.formatted(username, username, username)))
+                                """.formatted(username, username, phone, username)))
                 .andExpect(status().isOk());
 
         mockMvc.perform(post("/api/auth/login")

@@ -82,6 +82,13 @@ export default function Navbar({
               </button>
               <button
                 type="button"
+                className="btn btn-outline-primary btn-sm navbar-auth-btn"
+                onClick={() => onNavigate('auth-doctor')}
+              >
+                <span>Dành cho Bác sĩ</span>
+              </button>
+              <button
+                type="button"
                 className="btn btn-primary btn-sm navbar-auth-btn"
                 onClick={() => onNavigate('auth')}
               >
@@ -147,7 +154,7 @@ export default function Navbar({
                     ? `Admin · ${currentUser}`
                     : currentRole === 'ROLE_DOCTOR'
                     ? `BS. ${currentUser}`
-                    : `PH. ${currentUser}`}
+                    : currentUser}
                 </span>
               </div>
 

@@ -1,31 +1,42 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { AlertCircle, ArrowLeft, Eye, EyeOff, KeyRound, Stethoscope, UserPlus } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Stethoscope,
+  User,
+  UserPlus,
+} from 'lucide-react';
 import hospitalHero from '../assets/hospital-hero.jpg';
 import { HOSPITAL_NAME } from './Navbar';
 import { authApi, userApi } from '../services/api';
 
 const OTP_DURATION_SECONDS = 300; // 5 phút
+const VN_PHONE_REGEX = /^0[35789]\d{8}$/;
 
 export default function AuthPage({
   onLoginSuccess,
   onBack,
   showToast,
+  defaultPortal = 'PATIENT',
   resetSignal = 0,
 }) {
+  const [portal, setPortal] = useState(defaultPortal === 'DOCTOR' ? 'DOCTOR' : 'PATIENT'); // 'PATIENT' | 'DOCTOR'
   const [step, setStep] = useState('login'); // 'login' | 'register' | 'otp'
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
-  // Register parent state
+  // Register patient state (chỉ 4 trường tinh gọn)
   const [regForm, setRegForm] = useState({
     username: '',
-    fullName: '',
     phone: '',
     email: '',
     password: '',
-    confirmPassword: '',
   });
+  const [showRegPassword, setShowRegPassword] = useState(false);
 
   // OTP state (6 digits)
   const [otpDigits, setOtpDigits] = useState(['', '', '', '', '', '']);
@@ -38,11 +49,11 @@ export default function AuthPage({
   const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
-    if (resetSignal > 0) {
-      setStep('login');
-      setErrorMsg('');
-    }
-  }, [resetSignal]);
+    const nextPortal = defaultPortal === 'DOCTOR' ? 'DOCTOR' : 'PATIENT';
+    setPortal(nextPortal);
+    setStep('login');
+    setErrorMsg('');
+  }, [defaultPortal, resetSignal]);
 
   useEffect(() => {
     if (step !== 'otp') return undefined;
@@ -64,6 +75,12 @@ export default function AuthPage({
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   };
 
+  const handleSwitchPortal = (nextPortal) => {
+    setPortal(nextPortal);
+    setStep('login');
+    setErrorMsg('');
+  };
+
   const handleLoginSubmit = async (e) => {
     e.preventDefault();
     setErrorMsg('');
@@ -75,7 +92,11 @@ export default function AuthPage({
 
     setLoading(true);
     try {
-      const res = await authApi.login({ username: trimmedId, password });
+      const res = await authApi.login({
+        username: trimmedId,
+        password,
+        portal,
+      });
 
       if (res.data?.requireOtp) {
         setPendingUsername(res.data.username || trimmedId);
@@ -175,6 +196,7 @@ export default function AuthPage({
       const res = await authApi.login({
         username: pendingUsername || identifier.trim(),
         password,
+        portal,
       });
       if (res.data?.email) {
         setMaskedEmail(res.data.email);
@@ -190,37 +212,40 @@ export default function AuthPage({
     }
   };
 
-  const handleRegisterParent = async (e) => {
+  const handleRegisterPatient = async (e) => {
     e.preventDefault();
     setErrorMsg('');
-    if (!regForm.username.trim() || !regForm.email.trim() || !regForm.password) {
-      setErrorMsg('Vui lòng nhập đầy đủ tên đăng nhập, email và mật khẩu.');
+    const cleanUsername = regForm.username.trim();
+    const cleanPhone = regForm.phone.replace(/[^0-9]/g, '');
+    const cleanEmail = regForm.email.trim();
+
+    if (!cleanUsername || !cleanPhone || !regForm.password) {
+      setErrorMsg('Vui lòng nhập tên đăng nhập, số điện thoại và mật khẩu.');
       return;
     }
-    if (regForm.password !== regForm.confirmPassword) {
-      setErrorMsg('Mật khẩu xác nhận không khớp.');
+    if (!VN_PHONE_REGEX.test(cleanPhone)) {
+      setErrorMsg('Số điện thoại phải gồm 10 số Việt Nam (bắt đầu bằng 03, 05, 07, 08 hoặc 09).');
       return;
     }
+
     setLoading(true);
     try {
       await userApi.register({
-        username: regForm.username.trim(),
-        fullName: regForm.fullName.trim() || regForm.username.trim(),
-        phone: regForm.phone.trim(),
-        email: regForm.email.trim(),
+        username: cleanUsername,
+        fullName: cleanUsername,
+        phone: cleanPhone,
+        email: cleanEmail || null,
         password: regForm.password,
-        confirmPassword: regForm.confirmPassword,
+        confirmPassword: regForm.password,
       });
-      showToast?.('Đăng ký tài khoản phụ huynh thành công! Vui lòng đăng nhập.');
-      setIdentifier(regForm.username.trim());
+      showToast?.('Đăng ký tài khoản bệnh nhân thành công! Vui lòng đăng nhập.');
+      setIdentifier(cleanUsername);
       setPassword('');
       setRegForm({
         username: '',
-        fullName: '',
         phone: '',
         email: '',
         password: '',
-        confirmPassword: '',
       });
       setStep('login');
     } catch (err) {
@@ -229,6 +254,8 @@ export default function AuthPage({
       setLoading(false);
     }
   };
+
+  const isDoctorPortal = portal === 'DOCTOR';
 
   return (
     <section className="home-auth-stage" aria-label="Đăng nhập và Đăng ký">
@@ -313,227 +340,316 @@ export default function AuthPage({
                 <span>Quay lại đăng nhập</span>
               </button>
             </form>
-          ) : step === 'register' ? (
-            <>
-              <div className="auth-mode-tabs">
-                <button
-                  type="button"
-                  className="auth-mode-tab"
-                  onClick={() => {
-                    setStep('login');
-                    setErrorMsg('');
-                  }}
-                >
-                  Đăng nhập
-                </button>
-                <button
-                  type="button"
-                  className="auth-mode-tab active"
-                  onClick={() => setErrorMsg('')}
-                >
-                  Đăng ký phụ huynh
-                </button>
-              </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
-                <UserPlus size={20} color="#0284C7" />
-                <h1 className="auth-title" style={{ margin: 0 }}>
-                  Đăng ký Phụ huynh
-                </h1>
-              </div>
-              <p className="auth-subtitle">
-                Tạo tài khoản để quản lý hồ sơ bé và đặt lịch nhanh hơn
-              </p>
-
-              {errorMsg && (
-                <div className="inline-alert inline-alert-error" style={{ marginBottom: '14px' }}>
-                  <AlertCircle size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
-                  <span>{errorMsg}</span>
-                </div>
-              )}
-
-              <form onSubmit={handleRegisterParent} className="form-stack">
-                <div className="form-field">
-                  <label className="form-label" htmlFor="regUsername">Tên đăng nhập *</label>
-                  <input
-                    id="regUsername"
-                    type="text"
-                    className="form-control"
-                    value={regForm.username}
-                    onChange={(e) => setRegForm({ ...regForm, username: e.target.value })}
-                    placeholder="phuhuynh_an"
-                    required
-                  />
-                </div>
-                <div className="form-field">
-                  <label className="form-label" htmlFor="regFullName">Họ tên phụ huynh *</label>
-                  <input
-                    id="regFullName"
-                    type="text"
-                    className="form-control"
-                    value={regForm.fullName}
-                    onChange={(e) => setRegForm({ ...regForm, fullName: e.target.value })}
-                    placeholder="Nguyễn Thị Lan"
-                    required
-                  />
-                </div>
-                <div className="form-grid-2">
-                  <div className="form-field">
-                    <label className="form-label" htmlFor="regPhone">Số điện thoại</label>
-                    <input
-                      id="regPhone"
-                      type="tel"
-                      className="form-control"
-                      value={regForm.phone}
-                      onChange={(e) => setRegForm({ ...regForm, phone: e.target.value })}
-                      placeholder="0912345678"
-                    />
-                  </div>
-                  <div className="form-field">
-                    <label className="form-label" htmlFor="regEmail">Email *</label>
-                    <input
-                      id="regEmail"
-                      type="email"
-                      className="form-control"
-                      value={regForm.email}
-                      onChange={(e) => setRegForm({ ...regForm, email: e.target.value })}
-                      placeholder="phuhuynh@example.com"
-                      required
-                    />
-                  </div>
-                </div>
-                <div className="form-grid-2">
-                  <div className="form-field">
-                    <label className="form-label" htmlFor="regPassword">Mật khẩu *</label>
-                    <input
-                      id="regPassword"
-                      type="password"
-                      className="form-control"
-                      value={regForm.password}
-                      onChange={(e) => setRegForm({ ...regForm, password: e.target.value })}
-                      required
-                    />
-                  </div>
-                  <div className="form-field">
-                    <label className="form-label" htmlFor="regConfirmPassword">Xác nhận mật khẩu *</label>
-                    <input
-                      id="regConfirmPassword"
-                      type="password"
-                      className="form-control"
-                      value={regForm.confirmPassword}
-                      onChange={(e) => setRegForm({ ...regForm, confirmPassword: e.target.value })}
-                      required
-                    />
-                  </div>
-                </div>
-                <button type="submit" className="btn btn-primary btn-block" disabled={loading}>
-                  {loading ? 'Đang tạo tài khoản...' : 'Tạo tài khoản phụ huynh'}
-                </button>
-              </form>
-
-              {onBack && (
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-block"
-                  style={{ marginTop: '12px' }}
-                  onClick={onBack}
-                >
-                  <ArrowLeft size={16} />
-                  <span>Quay lại đặt lịch không cần đăng nhập</span>
-                </button>
-              )}
-            </>
           ) : (
             <>
-              <div className="auth-mode-tabs">
+              {/* Bộ chuyển cổng riêng biệt: Bệnh nhân vs Dành cho Bác sĩ (Đăng nhập) */}
+              <div className="auth-portal-switcher" role="tablist" aria-label="Chọn cổng truy cập">
                 <button
                   type="button"
-                  className="auth-mode-tab active"
-                  onClick={() => setErrorMsg('')}
+                  role="tab"
+                  aria-selected={!isDoctorPortal}
+                  className={`auth-portal-btn ${!isDoctorPortal ? 'active' : ''}`}
+                  onClick={() => handleSwitchPortal('PATIENT')}
                 >
-                  Đăng nhập
+                  <User size={15} />
+                  <span>Bệnh nhân</span>
                 </button>
                 <button
                   type="button"
-                  className="auth-mode-tab"
-                  onClick={() => {
-                    setStep('register');
-                    setErrorMsg('');
-                  }}
+                  role="tab"
+                  aria-selected={isDoctorPortal}
+                  className={`auth-portal-btn ${isDoctorPortal ? 'active' : ''}`}
+                  onClick={() => handleSwitchPortal('DOCTOR')}
                 >
-                  Đăng ký phụ huynh
+                  <Stethoscope size={15} />
+                  <span>Dành cho Bác sĩ (Đăng nhập)</span>
                 </button>
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
-                <Stethoscope size={20} color="#0284C7" />
-                <h1 className="auth-title" style={{ margin: 0 }}>
-                  Đăng nhập hệ thống
-                </h1>
-              </div>
-              <p className="auth-subtitle">
-                Dành cho Phụ huynh / Bệnh nhân, Bác sĩ và Quản trị viên
-              </p>
+              {isDoctorPortal ? (
+                <>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+                    <Stethoscope size={20} color="#0284C7" />
+                    <h1 className="auth-title" style={{ margin: 0 }}>
+                      Cổng Bác sĩ &amp; Quản trị
+                    </h1>
+                  </div>
+                  <p className="auth-subtitle">
+                    Chỉ dành cho tài khoản bác sĩ / quản trị đã được cấp trong hệ thống.
+                  </p>
 
-              {errorMsg && (
-                <div className="inline-alert inline-alert-error" style={{ marginBottom: '14px' }}>
-                  <AlertCircle size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
-                  <span>{errorMsg}</span>
-                </div>
-              )}
+                  {errorMsg && (
+                    <div className="inline-alert inline-alert-error" style={{ marginBottom: '14px' }}>
+                      <AlertCircle size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
+                      <span>{errorMsg}</span>
+                    </div>
+                  )}
 
-              <form onSubmit={handleLoginSubmit} className="form-stack">
-                <div className="form-field">
-                  <label className="form-label" htmlFor="loginIdentifier">
-                    Tài khoản / Email
-                  </label>
-                  <input
-                    id="loginIdentifier"
-                    type="text"
-                    className="form-control"
-                    value={identifier}
-                    onChange={(e) => setIdentifier(e.target.value)}
-                    placeholder="Nhập tài khoản hoặc email"
-                    autoComplete="username"
-                    required
-                  />
-                </div>
+                  <form onSubmit={handleLoginSubmit} className="form-stack">
+                    <div className="form-field">
+                      <label className="form-label" htmlFor="doctorLoginIdentifier">
+                        Tên đăng nhập / SĐT / Email
+                      </label>
+                      <input
+                        id="doctorLoginIdentifier"
+                        type="text"
+                        className="form-control"
+                        value={identifier}
+                        onChange={(e) => setIdentifier(e.target.value)}
+                        placeholder="Nhập tài khoản hoặc email bác sĩ"
+                        autoComplete="username"
+                        required
+                      />
+                    </div>
 
-                <div className="form-field">
-                  <label className="form-label" htmlFor="loginPassword">
-                    Mật khẩu
-                  </label>
-                  <div className="input-with-action">
-                    <input
-                      id="loginPassword"
-                      type={showPassword ? 'text' : 'password'}
-                      className="form-control"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Nhập mật khẩu"
-                      autoComplete="current-password"
-                      required
-                    />
+                    <div className="form-field">
+                      <label className="form-label" htmlFor="doctorLoginPassword">
+                        Mật khẩu
+                      </label>
+                      <div className="input-with-action">
+                        <input
+                          id="doctorLoginPassword"
+                          type={showPassword ? 'text' : 'password'}
+                          className="form-control"
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder="Nhập mật khẩu"
+                          autoComplete="current-password"
+                          required
+                        />
+                        <button
+                          type="button"
+                          className="input-icon-btn"
+                          onClick={() => setShowPassword((v) => !v)}
+                          aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                          title={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                        >
+                          {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                        </button>
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      className="btn btn-primary btn-block"
+                      disabled={loading}
+                    >
+                      {loading ? 'Đang kiểm tra...' : 'Đăng nhập cổng Bác sĩ'}
+                    </button>
+                  </form>
+                </>
+              ) : step === 'register' ? (
+                <>
+                  <div className="auth-mode-tabs">
                     <button
                       type="button"
-                      className="input-icon-btn"
-                      onClick={() => setShowPassword((v) => !v)}
-                      aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
-                      title={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                      className="auth-mode-tab"
+                      onClick={() => {
+                        setStep('login');
+                        setErrorMsg('');
+                      }}
                     >
-                      {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                      Đăng nhập
+                    </button>
+                    <button
+                      type="button"
+                      className="auth-mode-tab active"
+                      onClick={() => setErrorMsg('')}
+                    >
+                      Đăng ký
                     </button>
                   </div>
-                </div>
 
-                <button
-                  type="submit"
-                  className="btn btn-primary btn-block"
-                  disabled={loading}
-                >
-                  {loading ? 'Đang kiểm tra...' : 'Đăng nhập'}
-                </button>
-              </form>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+                    <UserPlus size={20} color="#0284C7" />
+                    <h1 className="auth-title" style={{ margin: 0 }}>
+                      Đăng ký Bệnh nhân
+                    </h1>
+                  </div>
+                  <p className="auth-subtitle">
+                    Tạo nhanh tài khoản bằng tên đăng nhập và số điện thoại (email không bắt buộc)
+                  </p>
+
+                  {errorMsg && (
+                    <div className="inline-alert inline-alert-error" style={{ marginBottom: '14px' }}>
+                      <AlertCircle size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
+                      <span>{errorMsg}</span>
+                    </div>
+                  )}
+
+                  <form onSubmit={handleRegisterPatient} className="form-stack">
+                    <div className="form-field">
+                      <label className="form-label" htmlFor="regUsername">
+                        Tên đăng nhập *
+                      </label>
+                      <input
+                        id="regUsername"
+                        type="text"
+                        className="form-control"
+                        value={regForm.username}
+                        onChange={(e) => setRegForm({ ...regForm, username: e.target.value })}
+                        placeholder="benhnhan_an"
+                        autoComplete="username"
+                        required
+                      />
+                    </div>
+
+                    <div className="form-field">
+                      <label className="form-label" htmlFor="regPhone">
+                        Số điện thoại *
+                      </label>
+                      <input
+                        id="regPhone"
+                        type="tel"
+                        className="form-control"
+                        value={regForm.phone}
+                        onChange={(e) => setRegForm({ ...regForm, phone: e.target.value })}
+                        placeholder="0912345678"
+                        autoComplete="tel"
+                        required
+                      />
+                    </div>
+
+                    <div className="form-field">
+                      <label className="form-label" htmlFor="regEmail">
+                        Email (không bắt buộc)
+                      </label>
+                      <input
+                        id="regEmail"
+                        type="email"
+                        className="form-control"
+                        value={regForm.email}
+                        onChange={(e) => setRegForm({ ...regForm, email: e.target.value })}
+                        placeholder="Để trống nếu chưa có email"
+                        autoComplete="email"
+                      />
+                    </div>
+
+                    <div className="form-field">
+                      <label className="form-label" htmlFor="regPassword">
+                        Mật khẩu *
+                      </label>
+                      <div className="input-with-action">
+                        <input
+                          id="regPassword"
+                          type={showRegPassword ? 'text' : 'password'}
+                          className="form-control"
+                          value={regForm.password}
+                          onChange={(e) => setRegForm({ ...regForm, password: e.target.value })}
+                          placeholder="Nhập mật khẩu"
+                          autoComplete="new-password"
+                          required
+                        />
+                        <button
+                          type="button"
+                          className="input-icon-btn"
+                          onClick={() => setShowRegPassword((v) => !v)}
+                          aria-label={showRegPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                          title={showRegPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                        >
+                          {showRegPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                        </button>
+                      </div>
+                    </div>
+
+                    <button type="submit" className="btn btn-primary btn-block" disabled={loading}>
+                      {loading ? 'Đang tạo tài khoản...' : 'Đăng ký tài khoản'}
+                    </button>
+                  </form>
+                </>
+              ) : (
+                <>
+                  <div className="auth-mode-tabs">
+                    <button
+                      type="button"
+                      className="auth-mode-tab active"
+                      onClick={() => setErrorMsg('')}
+                    >
+                      Đăng nhập
+                    </button>
+                    <button
+                      type="button"
+                      className="auth-mode-tab"
+                      onClick={() => {
+                        setStep('register');
+                        setErrorMsg('');
+                      }}
+                    >
+                      Đăng ký
+                    </button>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+                    <User size={20} color="#0284C7" />
+                    <h1 className="auth-title" style={{ margin: 0 }}>
+                      Đăng nhập Bệnh nhân
+                    </h1>
+                  </div>
+                  <p className="auth-subtitle">
+                    Quản lý lịch hẹn, hồ sơ sức khỏe và đặt lịch khám nhanh chóng
+                  </p>
+
+                  {errorMsg && (
+                    <div className="inline-alert inline-alert-error" style={{ marginBottom: '14px' }}>
+                      <AlertCircle size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
+                      <span>{errorMsg}</span>
+                    </div>
+                  )}
+
+                  <form onSubmit={handleLoginSubmit} className="form-stack">
+                    <div className="form-field">
+                      <label className="form-label" htmlFor="loginIdentifier">
+                        Tên đăng nhập / Số điện thoại / Email
+                      </label>
+                      <input
+                        id="loginIdentifier"
+                        type="text"
+                        className="form-control"
+                        value={identifier}
+                        onChange={(e) => setIdentifier(e.target.value)}
+                        placeholder="Nhập tên đăng nhập, SĐT hoặc email"
+                        autoComplete="username"
+                        required
+                      />
+                    </div>
+
+                    <div className="form-field">
+                      <label className="form-label" htmlFor="loginPassword">
+                        Mật khẩu
+                      </label>
+                      <div className="input-with-action">
+                        <input
+                          id="loginPassword"
+                          type={showPassword ? 'text' : 'password'}
+                          className="form-control"
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder="Nhập mật khẩu"
+                          autoComplete="current-password"
+                          required
+                        />
+                        <button
+                          type="button"
+                          className="input-icon-btn"
+                          onClick={() => setShowPassword((v) => !v)}
+                          aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                          title={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                        >
+                          {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                        </button>
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      className="btn btn-primary btn-block"
+                      disabled={loading}
+                    >
+                      {loading ? 'Đang kiểm tra...' : 'Đăng nhập'}
+                    </button>
+                  </form>
+                </>
+              )}
 
               {onBack && (
                 <button

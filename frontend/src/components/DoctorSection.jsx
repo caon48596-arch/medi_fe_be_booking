@@ -76,6 +76,76 @@ const formatDateTimeShort = (dtStr) => {
   return str.slice(0, 16);
 };
 
+const SLOT_DURATION_OPTIONS = [15, 30, 45, 60];
+
+const SHIFT_PRESET_CONFIG = {
+  MORNING: {
+    key: 'MORNING',
+    label: 'Buổi Sáng',
+    starts: ['07:30', '08:00'],
+    ends: ['10:00', '10:30', '11:00'],
+    gridStart: '07:30',
+    gridEnd: '12:00',
+  },
+  AFTERNOON: {
+    key: 'AFTERNOON',
+    label: 'Buổi Chiều',
+    starts: ['12:00', '12:30', '13:00'],
+    ends: ['17:00', '17:30', '18:00'],
+    gridStart: '12:00',
+    gridEnd: '18:00',
+  },
+  EVENING: {
+    key: 'EVENING',
+    label: 'Buổi Tối',
+    starts: ['18:00', '18:30'],
+    ends: ['20:00'],
+    gridStart: '18:00',
+    gridEnd: '20:00',
+  },
+};
+
+const toMinutes = (hhmm) => {
+  const [h, m] = String(hhmm || '00:00').split(':').map(Number);
+  return h * 60 + m;
+};
+
+const toHHMM = (minutes) => {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+};
+
+const buildSessionSlotsGrid = (gridStart, gridEnd, preferredStart, durationMinutes) => {
+  const baseline = toMinutes(gridStart);
+  const chosenStart = toMinutes(preferredStart);
+  const limitEnd = toMinutes(gridEnd);
+  const startMin =
+    chosenStart >= baseline && (chosenStart - baseline) % durationMinutes === 0
+      ? baseline
+      : chosenStart;
+
+  const list = [];
+  for (let cur = startMin; cur + durationMinutes <= limitEnd; cur += durationMinutes) {
+    const startTime = toHHMM(cur);
+    const endTime = toHHMM(cur + durationMinutes);
+    list.push({
+      key: `${startTime}-${endTime}`,
+      startTime,
+      endTime,
+    });
+  }
+  return list;
+};
+
+const getShortWeekdayVN = (isoDate) => {
+  if (!isoDate) return '';
+  const dt = new Date(`${isoDate}T00:00:00`);
+  if (Number.isNaN(dt.getTime())) return '';
+  const days = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
+  return days[dt.getDay()];
+};
+
 const isTerminalOrInactiveStatus = (status) =>
   status === 'COMPLETED' ||
   status === 'CANCELLED' ||
@@ -375,14 +445,20 @@ export default function DoctorSection({
   });
   const [savingVac, setSavingVac] = useState(false);
 
-  // Slot Management Modal
-  const [showAddSlotModal, setShowAddSlotModal] = useState(false);
-  const [addSlotForm, setAddSlotForm] = useState({
-    workdate: getTodayVN(),
-    startShift: '08:00',
-    endShift: '17:00',
-    durationMinutes: 60,
+  // Slot Management State (07:30 - 20:00, duration + shift presets + multi-day batch sync)
+  const [slotDuration, setSlotDuration] = useState(30);
+  const [applyDates, setApplyDates] = useState(() => [getTodayVN()]);
+  const [shiftEnabled, setShiftEnabled] = useState({
+    MORNING: false,
+    AFTERNOON: false,
+    EVENING: false,
   });
+  const [shiftBounds, setShiftBounds] = useState({
+    MORNING: { start: '07:30', end: '11:00' },
+    AFTERNOON: { start: '13:00', end: '17:30' },
+    EVENING: { start: '18:00', end: '20:00' },
+  });
+  const [checkedSlotKeys, setCheckedSlotKeys] = useState(new Set());
   const [savingSlot, setSavingSlot] = useState(false);
 
   useEffect(() => {
@@ -1104,12 +1180,217 @@ export default function DoctorSection({
     }
   };
 
-  // Slot Management handlers
+  // Slot Management handlers (07:30 - 20:00 batch sync)
   const daySlots = useMemo(() => {
     return slots
       .filter((s) => (s.workDate || s.date) === selectedDate)
       .sort((a, b) => String(a.startTime || '').localeCompare(String(b.startTime || '')));
   }, [slots, selectedDate]);
+
+  useEffect(() => {
+    if (!selectedDate) return;
+    setApplyDates([selectedDate]);
+  }, [selectedDate]);
+
+  useEffect(() => {
+    const keys = new Set();
+    daySlots.forEach((s) => {
+      if (s.active === false) return;
+      const start = formatTimeShort(s.startTime);
+      const end = formatTimeShort(s.endTime);
+      if (start !== '--:--' && end !== '--:--') {
+        keys.add(`${start}-${end}`);
+      }
+    });
+    setCheckedSlotKeys(keys);
+  }, [daySlots]);
+
+  const slotGridsBySession = useMemo(() => ({
+    MORNING: buildSessionSlotsGrid(
+      SHIFT_PRESET_CONFIG.MORNING.gridStart,
+      SHIFT_PRESET_CONFIG.MORNING.gridEnd,
+      shiftBounds.MORNING.start,
+      slotDuration
+    ),
+    AFTERNOON: buildSessionSlotsGrid(
+      SHIFT_PRESET_CONFIG.AFTERNOON.gridStart,
+      SHIFT_PRESET_CONFIG.AFTERNOON.gridEnd,
+      shiftBounds.AFTERNOON.start,
+      slotDuration
+    ),
+    EVENING: buildSessionSlotsGrid(
+      SHIFT_PRESET_CONFIG.EVENING.gridStart,
+      SHIFT_PRESET_CONFIG.EVENING.gridEnd,
+      shiftBounds.EVENING.start,
+      slotDuration
+    ),
+  }), [shiftBounds, slotDuration]);
+
+  const existingDaySlotByKey = useMemo(() => {
+    const map = new Map();
+    daySlots.forEach((s) => {
+      const start = formatTimeShort(s.startTime);
+      const end = formatTimeShort(s.endTime);
+      if (start !== '--:--' && end !== '--:--') {
+        map.set(`${start}-${end}`, s);
+      }
+    });
+    return map;
+  }, [daySlots]);
+
+  const customBookedSlots = useMemo(() => {
+    const gridKeys = new Set([
+      ...slotGridsBySession.MORNING.map((s) => s.key),
+      ...slotGridsBySession.AFTERNOON.map((s) => s.key),
+      ...slotGridsBySession.EVENING.map((s) => s.key),
+    ]);
+    return daySlots.filter((s) => {
+      const key = `${formatTimeShort(s.startTime)}-${formatTimeShort(s.endTime)}`;
+      return s.book === true && !gridKeys.has(key);
+    });
+  }, [daySlots, slotGridsBySession]);
+
+  const applySessionPresetToKeys = (sessionKey, enable, customBounds = null) => {
+    const bounds = customBounds || shiftBounds[sessionKey];
+    const gridList = buildSessionSlotsGrid(
+      SHIFT_PRESET_CONFIG[sessionKey].gridStart,
+      SHIFT_PRESET_CONFIG[sessionKey].gridEnd,
+      bounds.start,
+      slotDuration
+    );
+    setCheckedSlotKeys((prev) => {
+      const next = new Set(prev);
+      gridList.forEach((item) => {
+        const existing = existingDaySlotByKey.get(item.key);
+        if (existing?.book === true) {
+          next.add(item.key);
+          return;
+        }
+        const inRange = item.startTime >= bounds.start && item.endTime <= bounds.end;
+        if (inRange) {
+          if (enable) {
+            next.add(item.key);
+          } else {
+            next.delete(item.key);
+          }
+        } else if (enable) {
+          next.delete(item.key);
+        }
+      });
+      return next;
+    });
+  };
+
+  const handleToggleShiftPreset = (sessionKey) => {
+    const nextEnabled = !shiftEnabled[sessionKey];
+    setShiftEnabled((prev) => ({ ...prev, [sessionKey]: nextEnabled }));
+    applySessionPresetToKeys(sessionKey, nextEnabled);
+  };
+
+  const handleUpdateShiftBound = (sessionKey, field, val) => {
+    const updatedBounds = { ...shiftBounds[sessionKey], [field]: val };
+    setShiftBounds((prev) => ({ ...prev, [sessionKey]: updatedBounds }));
+    setShiftEnabled((prev) => ({ ...prev, [sessionKey]: true }));
+    setTimeout(() => {
+      applySessionPresetToKeys(sessionKey, true, updatedBounds);
+    }, 0);
+  };
+
+  const handleChangeDuration = (nextDuration) => {
+    setSlotDuration(nextDuration);
+    const nextKeys = new Set();
+    daySlots.forEach((s) => {
+      if (s.book === true) {
+        nextKeys.add(`${formatTimeShort(s.startTime)}-${formatTimeShort(s.endTime)}`);
+      }
+    });
+    Object.keys(SHIFT_PRESET_CONFIG).forEach((sKey) => {
+      if (!shiftEnabled[sKey]) return;
+      const bounds = shiftBounds[sKey];
+      const gridList = buildSessionSlotsGrid(
+        SHIFT_PRESET_CONFIG[sKey].gridStart,
+        SHIFT_PRESET_CONFIG[sKey].gridEnd,
+        bounds.start,
+        nextDuration
+      );
+      gridList.forEach((item) => {
+        if (item.startTime >= bounds.start && item.endTime <= bounds.end) {
+          nextKeys.add(item.key);
+        }
+      });
+    });
+    setCheckedSlotKeys(nextKeys);
+  };
+
+  const handleToggleSlotKey = (key) => {
+    const existing = existingDaySlotByKey.get(key);
+    if (existing?.book === true) {
+      showToast?.('Khung giờ này đã có bệnh nhân đặt lịch, hệ thống tự động giữ nguyên.', 'error');
+      return;
+    }
+    setCheckedSlotKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) {
+        next.delete(key);
+      } else {
+        next.add(key);
+      }
+      return next;
+    });
+  };
+
+  const handleToggleApplyDate = (isoDate) => {
+    setApplyDates((prev) => {
+      if (prev.includes(isoDate)) {
+        if (prev.length === 1) return prev;
+        return prev.filter((d) => d !== isoDate);
+      }
+      return [...prev, isoDate].sort();
+    });
+  };
+
+  const handleBatchSaveSlots = async () => {
+    if (!doctorId) return;
+    if (applyDates.length === 0) {
+      showToast?.('Vui lòng chọn ít nhất 1 ngày để lưu lịch khám.', 'error');
+      return;
+    }
+    const allGridSlots = [
+      ...slotGridsBySession.MORNING,
+      ...slotGridsBySession.AFTERNOON,
+      ...slotGridsBySession.EVENING,
+    ];
+    const gridByKey = new Map(allGridSlots.map((s) => [s.key, s]));
+    const selectedRanges = [];
+    checkedSlotKeys.forEach((key) => {
+      const item = gridByKey.get(key);
+      if (item) {
+        selectedRanges.push({
+          startTime: `${item.startTime}:00`,
+          endTime: `${item.endTime}:00`,
+        });
+      }
+    });
+
+    setSavingSlot(true);
+    try {
+      const res = await slotApi.batchSync({
+        doctorId: Number(doctorId),
+        dates: applyDates,
+        durationMinutes: slotDuration,
+        slots: selectedRanges,
+      });
+      await loadAllDoctorData(doctorId);
+      const data = res?.data || {};
+      showToast?.(
+        `Đã lưu lịch khám cho ${applyDates.length} ngày (+${data.createdCount || 0} khung mới, giữ nguyên ${data.preservedBookedCount || 0} ca đã đặt).`
+      );
+    } catch (err) {
+      showToast?.(err.message || 'Không thể lưu lịch khám.', 'error');
+    } finally {
+      setSavingSlot(false);
+    }
+  };
 
   const findActiveAppointmentForSlot = (slot) => {
     const slotId = slot.DoctorSlot_Id || slot.doctorSlot_Id || slot.id;
@@ -1125,44 +1406,6 @@ export default function DoctorSection({
     return activeList.find(
       (app) => app.date === slotDate && formatTimeShort(app.startTime) === slotStart
     );
-  };
-
-  const countCompletedForSlot = (slot) => {
-    const slotId = slot.DoctorSlot_Id || slot.doctorSlot_Id || slot.id;
-    const slotDate = slot.workDate || slot.date;
-    const slotStart = formatTimeShort(slot.startTime);
-
-    return appointments.filter((app) => {
-      if (app.status !== 'COMPLETED') return false;
-      if (app.doctorSlot_id && Number(app.doctorSlot_id) === Number(slotId)) {
-        return true;
-      }
-      return app.date === slotDate && formatTimeShort(app.startTime) === slotStart;
-    }).length;
-  };
-
-  const handleCreateSlots = async (e) => {
-    e.preventDefault();
-    if (!doctorId) return;
-    const ensureSeconds = (t) => (t.length === 5 ? `${t}:00` : t);
-    setSavingSlot(true);
-    try {
-      await slotApi.create({
-        doctorId: Number(doctorId),
-        workdate: addSlotForm.workdate,
-        startShift: ensureSeconds(addSlotForm.startShift),
-        endShift: ensureSeconds(addSlotForm.endShift),
-        durationMinutes: Number(addSlotForm.durationMinutes),
-      });
-      setSelectedDate(addSlotForm.workdate);
-      setShowAddSlotModal(false);
-      await loadAllDoctorData(doctorId);
-      showToast?.('Đã thêm các khung giờ khám mới.');
-    } catch (err) {
-      showToast?.(err.message || 'Không thể thêm khung giờ.', 'error');
-    } finally {
-      setSavingSlot(false);
-    }
   };
 
   const handleLockSlot = async (slotId) => {
@@ -1405,19 +1648,11 @@ export default function DoctorSection({
                         <strong>{formatTimeShort(app.startTime)}</strong>
                       </div>
 
-                      {(hasAllergy || app.emergencyWarning) && (
+                      {hasAllergy && (
                         <div className="his-queue-badges">
-                          {app.emergencyWarning && (
-                            <span className="emergency-badge">
-                              <AlertTriangle size={11} />
-                              <span>Ưu tiên / Cấp cứu</span>
-                            </span>
-                          )}
-                          {hasAllergy && (
-                            <span className="allergy-badge">
-                              Dị ứng: {app.patientAllergies}
-                            </span>
-                          )}
+                          <span className="allergy-badge">
+                            Dị ứng: {app.patientAllergies}
+                          </span>
                         </div>
                       )}
                     </button>
@@ -1544,26 +1779,15 @@ export default function DoctorSection({
                     </div>
                   </div>
 
-                  {/* Banner Cảnh báo dị ứng & Dấu hiệu nguy hiểm */}
-                  {(selectedHasRealAllergies || selectedApp.emergencyWarning) && (
+                  {/* Banner Cảnh báo dị ứng */}
+                  {selectedHasRealAllergies && (
                     <div className="his-safety-banners">
-                      {selectedHasRealAllergies && (
-                        <div className="inline-alert inline-alert-danger" style={{ padding: '8px 12px' }}>
-                          <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
-                          <div>
-                            <strong>CẢNH BÁO DỊ ỨNG:</strong> {selectedApp.patientAllergies}
-                          </div>
+                      <div className="inline-alert inline-alert-danger" style={{ padding: '8px 12px' }}>
+                        <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
+                        <div>
+                          <strong>CẢNH BÁO DỊ ỨNG:</strong> {selectedApp.patientAllergies}
                         </div>
-                      )}
-                      {selectedApp.emergencyWarning && (
-                        <div className="inline-alert inline-alert-danger" style={{ padding: '8px 12px' }}>
-                          <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
-                          <div>
-                            <strong>CẢNH BÁO DẤU HIỆU NGUY HIỂM:</strong>{' '}
-                            {selectedApp.emergencySymptoms || 'Có triệu chứng cảnh báo cấp cứu'}
-                          </div>
-                        </div>
-                      )}
+                      </div>
                     </div>
                   )}
                 </div>
@@ -2294,215 +2518,244 @@ export default function DoctorSection({
         </>
       )}
 
-      {/* ==================== TAB 2: QUẢN LÝ KHUNG GIỜ (SLOT) ==================== */}
+      {/* ==================== TAB 2: QUẢN LÝ KHUNG GIỜ KHÁM (07:30 - 20:00) ==================== */}
       {workspaceTab === 'slots' && (
         <section className="card">
           <div className="card-header">
-            <h2 className="card-title">Khung giờ làm việc ({formatDateVN(selectedDate)})</h2>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-              <input
-                type="date"
-                className="form-control"
-                style={{ width: '165px', height: '36px' }}
-                value={selectedDate}
-                onChange={(e) => setSelectedDate(e.target.value)}
-                aria-label="Chọn ngày làm việc"
-              />
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={() => {
-                  setAddSlotForm({
-                    workdate: selectedDate || getTodayVN(),
-                    startShift: '08:00',
-                    endShift: '17:00',
-                    durationMinutes: 60,
-                  });
-                  setShowAddSlotModal(true);
-                }}
-                disabled={!doctorId}
-              >
-                <Plus size={15} />
-                <span>Thêm nhanh khung giờ</span>
-              </button>
+            <div>
+              <h2 className="card-title">Quản lý khung giờ khám (07:30 – 20:00)</h2>
+              <p className="td-muted" style={{ marginTop: '2px' }}>
+                Chọn thời lượng mỗi ca, bật nhanh theo Buổi hoặc tích từng ô chi tiết rồi bấm <strong>Lưu lịch khám</strong>. Các ca đã có bệnh nhân đặt được giữ nguyên.
+              </p>
             </div>
+
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={handleBatchSaveSlots}
+              disabled={!doctorId || savingSlot}
+            >
+              <Save size={15} />
+              <span>{savingSlot ? 'Đang lưu...' : `Lưu lịch khám (${applyDates.length} ngày)`}</span>
+            </button>
           </div>
 
-          {loading && daySlots.length === 0 ? (
-            <div className="empty-box">Đang tải danh sách khung giờ...</div>
-          ) : daySlots.length === 0 ? (
-            <div className="empty-box">
-              Chưa có khung giờ nào trong ngày {formatDateVN(selectedDate)}. Bấm{' '}
-              <strong>Thêm nhanh khung giờ</strong> để mở lịch tiếp nhận bệnh nhân.
+          {/* 1. Chọn ngày áp dụng (1 ngày hoặc nhiều ngày trong tuần) */}
+          <div className="slot-manager-block">
+            <div className="slot-manager-row">
+              <div className="slot-manager-label">
+                <Calendar size={15} color="#0284C7" />
+                <span>1. Ngày áp dụng</span>
+              </div>
+              <div className="slot-date-controls">
+                <input
+                  type="date"
+                  className="form-control"
+                  style={{ width: '165px', height: '36px' }}
+                  min={getTodayVN()}
+                  value={selectedDate}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val) setSelectedDate(val);
+                  }}
+                  aria-label="Chọn ngày xem và áp dụng"
+                />
+                <button
+                  type="button"
+                  className="his-chip"
+                  onClick={() => {
+                    const base = selectedDate || getTodayVN();
+                    setApplyDates(Array.from({ length: 7 }, (_, i) => addDaysToISO(base, i)));
+                  }}
+                >
+                  Chọn cả 7 ngày tới
+                </button>
+                <button
+                  type="button"
+                  className="his-chip"
+                  onClick={() => setApplyDates([selectedDate || getTodayVN()])}
+                >
+                  Chỉ ngày {formatDateVN(selectedDate)}
+                </button>
+              </div>
             </div>
-          ) : (
-            <div className="doctor-slots-grid">
-              {daySlots.map((slot) => {
-                const id = slot.DoctorSlot_Id || slot.doctorSlot_Id || slot.id;
-                const isBooked = slot.book === true;
-                const isLocked = slot.active === false;
-                const matchedApp = findActiveAppointmentForSlot(slot);
-                const completedCount = countCompletedForSlot(slot);
-                const isPendingApp = matchedApp && isPendingStatus(matchedApp.status);
 
+            <div className="slot-week-chips">
+              {Array.from({ length: 7 }, (_, idx) => {
+                const iso = addDaysToISO(selectedDate || getTodayVN(), idx);
+                const checked = applyDates.includes(iso);
                 return (
-                  <div
-                    key={id}
-                    className={`doctor-slot-card ${
-                      isBooked ? 'is-booked' : isLocked ? 'is-locked' : ''
-                    }`}
+                  <button
+                    key={iso}
+                    type="button"
+                    className={`slot-day-chip ${checked ? 'active' : ''}`}
+                    onClick={() => handleToggleApplyDate(iso)}
                   >
-                    <div className="doctor-slot-top">
-                      <span className="slot-time">
-                        {formatTimeShort(slot.startTime)} - {formatTimeShort(slot.endTime)}
-                      </span>
-                      {isLocked ? (
-                        <span className="badge badge-neutral">Đã khóa</span>
-                      ) : isPendingApp ? (
-                        <span className="badge badge-empty">Chờ xác nhận</span>
-                      ) : isBooked ? (
-                        <span className="badge badge-confirmed">Đã tiếp nhận</span>
-                      ) : (
-                        <span className="badge badge-completed">Có thể nhận lịch</span>
-                      )}
-                    </div>
-
-                    <div className="doctor-slot-bottom" style={{ flexWrap: 'wrap' }}>
-                      <span style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
-                        {isBooked
-                          ? matchedApp
-                            ? `BN: ${matchedApp.patientName || matchedApp.user?.username || 'Đã đặt'}`
-                            : 'Đã có bệnh nhân đặt'
-                          : completedCount > 0
-                          ? `Đã khám ${completedCount} ca • Sẵn sàng nhận lịch`
-                          : 'Trống • Sẵn sàng nhận lịch'}
-                      </span>
-
-                      {!isBooked && !isLocked && (
-                        <button
-                          type="button"
-                          className="btn btn-danger-outline btn-sm"
-                          onClick={() => handleLockSlot(id)}
-                          title="Khóa slot bận"
-                        >
-                          <Lock size={13} />
-                          <span>Khóa slot</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
+                    <span>{getShortWeekdayVN(iso)}</span>
+                    <strong>{iso.slice(8, 10)}/{iso.slice(5, 7)}</strong>
+                  </button>
                 );
               })}
             </div>
-          )}
-        </section>
-      )}
-
-      {/* ==================== MODAL THÊM NHANH KHUNG GIỜ ==================== */}
-      {showAddSlotModal && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true">
-          <div className="modal-box" style={{ maxWidth: '460px' }}>
-            <div className="modal-header">
-              <h3 className="modal-title">Thêm khung giờ khám</h3>
-              <button
-                type="button"
-                className="modal-close"
-                onClick={() => setShowAddSlotModal(false)}
-                aria-label="Đóng"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateSlots} className="form-stack">
-              <div className="form-grid-2">
-                <div className="form-field">
-                  <label className="form-label" htmlFor="slotWorkDate">Ngày làm việc</label>
-                  <input
-                    id="slotWorkDate"
-                    type="date"
-                    className="form-control"
-                    value={addSlotForm.workdate}
-                    onChange={(e) =>
-                      setAddSlotForm({ ...addSlotForm, workdate: e.target.value })
-                    }
-                    required
-                  />
-                </div>
-
-                <div className="form-field">
-                  <label className="form-label" htmlFor="slotDuration">Thời lượng mỗi ca</label>
-                  <select
-                    id="slotDuration"
-                    className="form-control"
-                    value={addSlotForm.durationMinutes}
-                    onChange={(e) =>
-                      setAddSlotForm({
-                        ...addSlotForm,
-                        durationMinutes: Number(e.target.value),
-                      })
-                    }
-                  >
-                    <option value={60}>60 phút (1 tiếng)</option>
-                    <option value={45}>45 phút</option>
-                    <option value={30}>30 phút</option>
-                    <option value={90}>90 phút (1.5 tiếng)</option>
-                    <option value={120}>120 phút (2 tiếng)</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="form-grid-2">
-                <div className="form-field">
-                  <label className="form-label" htmlFor="slotStartShift">Giờ bắt đầu</label>
-                  <input
-                    id="slotStartShift"
-                    type="time"
-                    className="form-control"
-                    value={addSlotForm.startShift}
-                    onChange={(e) =>
-                      setAddSlotForm({ ...addSlotForm, startShift: e.target.value })
-                    }
-                    required
-                  />
-                </div>
-
-                <div className="form-field">
-                  <label className="form-label" htmlFor="slotEndShift">Giờ kết thúc</label>
-                  <input
-                    id="slotEndShift"
-                    type="time"
-                    className="form-control"
-                    value={addSlotForm.endShift}
-                    onChange={(e) =>
-                      setAddSlotForm({ ...addSlotForm, endShift: e.target.value })
-                    }
-                    required
-                  />
-                </div>
-              </div>
-
-              <div className="modal-footer">
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => setShowAddSlotModal(false)}
-                  disabled={savingSlot}
-                >
-                  Hủy
-                </button>
-                <button
-                  type="submit"
-                  className="btn btn-primary btn-sm"
-                  disabled={savingSlot}
-                >
-                  {savingSlot ? 'Đang lưu...' : 'Tạo khung giờ'}
-                </button>
-              </div>
-            </form>
           </div>
-        </div>
+
+          {/* 2. Chọn thời lượng mỗi ca khám */}
+          <div className="slot-manager-block">
+            <div className="slot-manager-label" style={{ marginBottom: '10px' }}>
+              <Clock size={15} color="#0284C7" />
+              <span>2. Thời lượng mỗi ca khám</span>
+            </div>
+            <div className="slot-duration-group">
+              {SLOT_DURATION_OPTIONS.map((mins) => (
+                <button
+                  key={mins}
+                  type="button"
+                  className={`slot-duration-btn ${slotDuration === mins ? 'active' : ''}`}
+                  onClick={() => handleChangeDuration(mins)}
+                >
+                  {mins} phút
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* 3. Chọn nhanh theo Buổi & 4. Lưới ô checkbox chi tiết 07:30 - 20:00 */}
+          <div className="slot-sessions-wrapper">
+            {['MORNING', 'AFTERNOON', 'EVENING'].map((sessionKey) => {
+              const cfg = SHIFT_PRESET_CONFIG[sessionKey];
+              const bounds = shiftBounds[sessionKey];
+              const enabled = shiftEnabled[sessionKey];
+              const gridItems = slotGridsBySession[sessionKey] || [];
+
+              return (
+                <div key={sessionKey} className="slot-session-card">
+                  <div className="slot-session-head">
+                    <div className="slot-session-title-group">
+                      <button
+                        type="button"
+                        className={`slot-preset-toggle ${enabled ? 'active' : ''}`}
+                        onClick={() => handleToggleShiftPreset(sessionKey)}
+                      >
+                        <Check size={14} />
+                        <span>{enabled ? `Đang chọn ${cfg.label}` : `Chọn nhanh ${cfg.label}`}</span>
+                      </button>
+                    </div>
+
+                    <div className="slot-session-bounds">
+                      <label className="slot-bound-field">
+                        <span>Từ</span>
+                        <select
+                          className="form-control his-compact-input"
+                          value={bounds.start}
+                          onChange={(e) => handleUpdateShiftBound(sessionKey, 'start', e.target.value)}
+                          aria-label={`${cfg.label} giờ bắt đầu`}
+                        >
+                          {cfg.starts.map((t) => (
+                            <option key={t} value={t}>{t}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="slot-bound-field">
+                        <span>Đến</span>
+                        <select
+                          className="form-control his-compact-input"
+                          value={bounds.end}
+                          onChange={(e) => handleUpdateShiftBound(sessionKey, 'end', e.target.value)}
+                          aria-label={`${cfg.label} giờ kết thúc`}
+                        >
+                          {cfg.ends.map((t) => (
+                            <option key={t} value={t}>{t}</option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div className="slot-checkbox-grid">
+                    {gridItems.map((item) => {
+                      const existing = existingDaySlotByKey.get(item.key);
+                      const isBooked = existing?.book === true;
+                      const isChecked = isBooked || checkedSlotKeys.has(item.key);
+                      const matchedApp = isBooked ? findActiveAppointmentForSlot(existing) : null;
+
+                      return (
+                        <label
+                          key={item.key}
+                          className={`slot-check-tile ${isBooked ? 'is-booked' : isChecked ? 'is-checked' : ''}`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            disabled={isBooked}
+                            onChange={() => handleToggleSlotKey(item.key)}
+                          />
+                          <div className="slot-check-body">
+                            <span className="slot-check-time">{item.startTime} – {item.endTime}</span>
+                            <span className="slot-check-meta">
+                              {isBooked
+                                ? matchedApp
+                                  ? `Đã đặt (${matchedApp.patientName || 'BN'})`
+                                  : 'Đã có khách đặt'
+                                : isChecked
+                                ? 'Mở nhận lịch'
+                                : 'Nghỉ / Bận'}
+                            </span>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Giữ hiển thị các slot đã có bệnh nhân đặt nằm ngoài lưới thời lượng hiện tại (nếu có) */}
+          {customBookedSlots.length > 0 && (
+            <div className="slot-session-card" style={{ marginTop: '14px' }}>
+              <div className="slot-session-head">
+                <strong>Các ca đã có bệnh nhân đặt khác múi thời lượng (tự động giữ nguyên)</strong>
+              </div>
+              <div className="slot-checkbox-grid">
+                {customBookedSlots.map((slot) => {
+                  const matchedApp = findActiveAppointmentForSlot(slot);
+                  return (
+                    <div
+                      key={slot.DoctorSlot_Id || slot.id}
+                      className="slot-check-tile is-booked"
+                    >
+                      <Lock size={14} />
+                      <div className="slot-check-body">
+                        <span className="slot-check-time">
+                          {formatTimeShort(slot.startTime)} – {formatTimeShort(slot.endTime)}
+                        </span>
+                        <span className="slot-check-meta">
+                          {matchedApp ? `Đã đặt (${matchedApp.patientName || 'BN'})` : 'Đã đặt'}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="slot-manager-footer">
+            <span className="td-muted">
+              Đã chọn <strong>{checkedSlotKeys.size}</strong> khung giờ cho ngày {formatDateVN(selectedDate)}
+              {applyDates.length > 1 ? ` (áp dụng cho ${applyDates.length} ngày đã tích)` : ''}.
+            </span>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={handleBatchSaveSlots}
+              disabled={!doctorId || savingSlot}
+            >
+              <Save size={16} />
+              <span>{savingSlot ? 'Đang lưu lịch...' : 'Lưu lịch khám'}</span>
+            </button>
+          </div>
+        </section>
       )}
 
       {/* ==================== MODAL LỊCH SỬ KHÁM & DÙNG TOA CŨ (PHẦN 2) ==================== */}

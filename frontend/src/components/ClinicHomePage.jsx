@@ -27,7 +27,7 @@ const BOOKING_STEPS = [
   {
     step: 'Bước 1',
     title: 'Chọn chuyên khoa & giờ khám',
-    desc: 'Chọn chuyên khoa phù hợp, bác sĩ và khung giờ còn trống theo ngày mong muốn.',
+    desc: 'Chọn chuyên khoa (Nội tổng quát / Nhi), ngày khám và khung giờ phù hợp — hệ thống tự động sắp xếp bác sĩ.',
   },
   {
     step: 'Bước 2',
@@ -170,8 +170,8 @@ export default function ClinicHomePage({ onBookNow, onLookup }) {
               <Clock size={17} color="#0284C7" aria-hidden="true" />
               <span>Giờ làm việc</span>
             </div>
-            <p className="clinic-contact-value">Thứ 2 – Thứ 7: 07:00 – 17:00</p>
-            <p className="clinic-contact-note">Phục vụ liên tục buổi sáng và buổi chiều</p>
+            <p className="clinic-contact-value">Thứ 2 – Chủ nhật: 07:30 – 20:00</p>
+            <p className="clinic-contact-note">Phục vụ liên tục buổi sáng, buổi chiều và buổi tối</p>
           </div>
 
           <div className="clinic-contact-item">
