@@ -9,6 +9,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import com.emedical.booking.entity.Appoinment;
+import com.emedical.booking.entity.ChildProfile;
 
 @Repository
 public interface AppoinmentRepository extends JpaRepository<Appoinment, Long> {
@@ -31,6 +32,12 @@ public interface AppoinmentRepository extends JpaRepository<Appoinment, Long> {
 
     @Query("SELECT a FROM Appoinment a WHERE a.childProfile.id = :childProfileId")
     List<Appoinment> findByChildProfileId(@Param("childProfileId") Long childProfileId);
+
+    @Query("SELECT COUNT(a) > 0 FROM Appoinment a WHERE a.doctor.doctor_id = :doctorId AND a.childProfile.id = :childProfileId")
+    boolean existsByDoctorIdAndChildProfileId(@Param("doctorId") Long doctorId, @Param("childProfileId") Long childProfileId);
+
+    @Query("SELECT DISTINCT a.childProfile FROM Appoinment a WHERE a.doctor.doctor_id = :doctorId AND a.childProfile IS NOT NULL")
+    List<ChildProfile> findDistinctChildProfilesByDoctorId(@Param("doctorId") Long doctorId);
 
     @Query("SELECT a FROM Appoinment a WHERE a.reminderSent = false AND a.email IS NOT NULL AND a.email <> '' AND a.status IN :statuses AND a.date BETWEEN :startDate AND :endDate")
     List<Appoinment> findAppointmentsForReminder(

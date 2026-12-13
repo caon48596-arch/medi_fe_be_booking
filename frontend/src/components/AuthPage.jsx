@@ -31,7 +31,6 @@ export default function AuthPage({
   const [otpDigits, setOtpDigits] = useState(['', '', '', '', '', '']);
   const [maskedEmail, setMaskedEmail] = useState('');
   const [pendingUsername, setPendingUsername] = useState('');
-  const [serverOtp, setServerOtp] = useState(null);
   const [secondsLeft, setSecondsLeft] = useState(OTP_DURATION_SECONDS);
   const otpRefs = useRef([]);
 
@@ -81,7 +80,6 @@ export default function AuthPage({
       if (res.data?.requireOtp) {
         setPendingUsername(res.data.username || trimmedId);
         setMaskedEmail(res.data.email || '');
-        setServerOtp(res.data?.otp ? String(res.data.otp) : null);
         setOtpDigits(['', '', '', '', '', '']);
         setSecondsLeft(OTP_DURATION_SECONDS);
         setStep('otp');
@@ -137,15 +135,6 @@ export default function AuthPage({
     }
   };
 
-  const handleFillServerOtp = () => {
-    if (!serverOtp) return;
-    const chars = String(serverOtp).replace(/\D/g, '').slice(0, 6).split('');
-    if (chars.length === 6) {
-      setOtpDigits(chars);
-      setErrorMsg('');
-    }
-  };
-
   const handleVerifyOtp = async (e) => {
     e.preventDefault();
     setErrorMsg('');
@@ -190,7 +179,6 @@ export default function AuthPage({
       if (res.data?.email) {
         setMaskedEmail(res.data.email);
       }
-      setServerOtp(res.data?.otp ? String(res.data.otp) : null);
       setOtpDigits(['', '', '', '', '', '']);
       setSecondsLeft(OTP_DURATION_SECONDS);
       showToast?.(res.message || 'Đã gửi lại mã OTP mới về email.');
@@ -263,22 +251,6 @@ export default function AuthPage({
                 Nhập mã 6 số đã gửi tới{' '}
                 <strong>{maskedEmail || 'email của bạn'}</strong>
               </p>
-
-              {serverOtp && (
-                <div className="inline-alert inline-alert-info">
-                  <span>
-                    Mã OTP: <strong>{serverOtp}</strong>
-                  </span>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={handleFillServerOtp}
-                    style={{ marginLeft: 'auto', padding: '4px 10px', fontSize: '0.78rem' }}
-                  >
-                    Điền nhanh
-                  </button>
-                </div>
-              )}
 
               {errorMsg && (
                 <div className="inline-alert inline-alert-error">

@@ -101,8 +101,6 @@ public class AppoinmentService {
             user = userRepository.findByUsername(bookingRequest.getUsername().trim()).orElse(null);
         }
 
-        Integer resolvedAge = bookingRequest.getPatientAge();
-        Integer resolvedAgeMonths = bookingRequest.getPatientAgeMonths();
         ChildProfile childProfile = null;
         String childPatientName = null;
 
@@ -117,14 +115,9 @@ public class AppoinmentService {
                     || !childProfile.getParent().getUser_id().equals(user.getUser_id()))) {
                 throw new AccessDeniedException("Bạn không có quyền đặt lịch cho hồ sơ bé của người khác");
             }
-            resolvedAge = childProfile.getAgeYears();
-            resolvedAgeMonths = childProfile.getAgeMonths();
             childPatientName = childProfile.getFullName();
-        }
-
-        normalizeAndValidateAge(resolvedAge, resolvedAgeMonths);
-        if (resolvedAge == null && resolvedAgeMonths != null) {
-            resolvedAge = 0;
+        } else {
+            normalizeAndValidateAge(bookingRequest.getPatientAge(), bookingRequest.getPatientAgeMonths());
         }
 
         LocalTime requestedStartTime = parseStartTime(bookingRequest.getStartTime());
@@ -156,10 +149,25 @@ public class AppoinmentService {
 
         Doctor doctor = resolveDoctorForBooking(bookingRequest, doctorSlot);
         validateDoctorAllowedForNewBooking(doctor);
-        validateAgeMatchesSpecialty(resolvedAge, resolvedAgeMonths, doctor);
         LocalTime startTime = resolveStartTime(bookingRequest, doctorSlot);
         LocalDate date = resolveBookingDate(bookingRequest, doctorSlot);
         validateNotInPast(date, startTime);
+
+        Integer resolvedAge;
+        Integer resolvedAgeMonths;
+        if (childProfile != null) {
+            // Luôn tính tuổi từ ngày sinh trong DB theo ngày khám, bỏ qua tuổi client gửi lên
+            resolvedAge = childProfile.getAgeYearsOn(date);
+            resolvedAgeMonths = childProfile.getAgeMonthsOn(date);
+        } else {
+            resolvedAge = bookingRequest.getPatientAge();
+            resolvedAgeMonths = bookingRequest.getPatientAgeMonths();
+        }
+        normalizeAndValidateAge(resolvedAge, resolvedAgeMonths);
+        if (resolvedAge == null && resolvedAgeMonths != null) {
+            resolvedAge = 0;
+        }
+        validateAgeMatchesSpecialty(resolvedAge, resolvedAgeMonths, doctor);
         String patientName = (childPatientName != null && (bookingRequest.getPatientName() == null
                 || bookingRequest.getPatientName().isBlank()))
                 ? childPatientName
@@ -269,12 +277,12 @@ public class AppoinmentService {
 
         DoctorSlot newSlot = doctorSlotsService.occupySlot(newSlotId);
         validateDoctorAllowedForNewBooking(newSlot.getDoctor());
-        validateAgeMatchesSpecialty(
-                appointment.getPatientAge(),
-                appointment.getPatientAgeMonths(),
-                newSlot.getDoctor());
         LocalDate newSlotDate = resolveSlotDate(newSlot);
         validateNotInPast(newSlotDate, newSlot.getStartTime());
+        Integer[] effectiveAge = resolveEffectiveAgeForDate(appointment, newSlotDate);
+        validateAgeMatchesSpecialty(effectiveAge[0], effectiveAge[1], newSlot.getDoctor());
+        appointment.setPatientAge(effectiveAge[0]);
+        appointment.setPatientAgeMonths(effectiveAge[1]);
 
         doctorSlotsService.releaseSlot(appointment.getDoctorSlot());
 
@@ -446,12 +454,12 @@ public class AppoinmentService {
                 && !appoinmentRequestDTO.getSlotId().equals(existingAppointment.getDoctorSlot_id())) {
             DoctorSlot newSlot = doctorSlotsService.occupySlot(appoinmentRequestDTO.getSlotId());
             validateDoctorAllowedForNewBooking(newSlot.getDoctor());
-            validateAgeMatchesSpecialty(
-                    existingAppointment.getPatientAge(),
-                    existingAppointment.getPatientAgeMonths(),
-                    newSlot.getDoctor());
             LocalDate newSlotDate = resolveSlotDate(newSlot);
             validateNotInPast(newSlotDate, newSlot.getStartTime());
+            Integer[] effectiveAge = resolveEffectiveAgeForDate(existingAppointment, newSlotDate);
+            validateAgeMatchesSpecialty(effectiveAge[0], effectiveAge[1], newSlot.getDoctor());
+            existingAppointment.setPatientAge(effectiveAge[0]);
+            existingAppointment.setPatientAgeMonths(effectiveAge[1]);
             doctorSlotsService.releaseSlot(existingAppointment.getDoctorSlot());
 
             existingAppointment.setDoctorSlot(newSlot);
@@ -613,6 +621,21 @@ public class AppoinmentService {
         if (!isOwner && !isAssignedDoctor) {
             throw new AccessDeniedException("Bạn không có quyền truy cập hoặc thao tác trên lịch hẹn này");
         }
+    }
+
+    private Integer[] resolveEffectiveAgeForDate(Appoinment appointment, LocalDate targetDate) {
+        Long childId = appointment.getChildProfileId();
+        if (childId != null) {
+            Optional<LocalDate> dobOpt = childProfileRepository.findDateOfBirthById(childId);
+            if (dobOpt.isPresent()) {
+                LocalDate dob = dobOpt.get();
+                return new Integer[] {
+                        ChildProfile.calculateAgeYears(dob, targetDate),
+                        ChildProfile.calculateAgeMonths(dob, targetDate)
+                };
+            }
+        }
+        return new Integer[] { appointment.getPatientAge(), appointment.getPatientAgeMonths() };
     }
 
     private void normalizeAndValidateAge(Integer age, Integer ageMonths) {

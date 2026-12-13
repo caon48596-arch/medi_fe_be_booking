@@ -10,9 +10,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.emedical.booking.entity.Appoinment;
 import com.emedical.booking.entity.ChildProfile;
+import com.emedical.booking.entity.Doctor;
 import com.emedical.booking.entity.User;
 import com.emedical.booking.repository.AppoinmentRepository;
 import com.emedical.booking.repository.ChildProfileRepository;
+import com.emedical.booking.repository.DoctorRepository;
 import com.emedical.booking.repository.UserRepository;
 
 import lombok.RequiredArgsConstructor;
@@ -24,6 +26,7 @@ public class ChildProfileService {
 
     private final ChildProfileRepository childProfileRepository;
     private final UserRepository userRepository;
+    private final DoctorRepository doctorRepository;
     private final AppoinmentRepository appoinmentRepository;
 
     @Transactional(readOnly = true)
@@ -33,10 +36,27 @@ public class ChildProfileService {
     }
 
     @Transactional(readOnly = true)
+    public List<ChildProfile> listChildrenForDoctor(String doctorUsername) {
+        Doctor doctor = getDoctorByUsername(doctorUsername);
+        return appoinmentRepository.findDistinctChildProfilesByDoctorId(doctor.getDoctor_id());
+    }
+
+    @Transactional(readOnly = true)
     public ChildProfile getChild(Long childId, String username, boolean isAdmin) {
         ChildProfile child = childProfileRepository.findById(childId)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy hồ sơ bé ID: " + childId));
         verifyOwnership(child, username, isAdmin, "Bạn không có quyền xem hồ sơ bé của người khác");
+        return child;
+    }
+
+    @Transactional(readOnly = true)
+    public ChildProfile getChildForDoctor(Long childId, String doctorUsername) {
+        ChildProfile child = childProfileRepository.findById(childId)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy hồ sơ bé ID: " + childId));
+        Doctor doctor = getDoctorByUsername(doctorUsername);
+        if (!appoinmentRepository.existsByDoctorIdAndChildProfileId(doctor.getDoctor_id(), childId)) {
+            throw new AccessDeniedException("Bác sĩ chỉ được xem thông tin hồ sơ bé có lịch hẹn với mình");
+        }
         return child;
     }
 
@@ -130,6 +150,11 @@ public class ChildProfileService {
     private User getUserByUsername(String username) {
         return userRepository.findByUsername(username)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy tài khoản phụ huynh: " + username));
+    }
+
+    private Doctor getDoctorByUsername(String username) {
+        return doctorRepository.findByUsername(username)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy tài khoản bác sĩ: " + username));
     }
 
     private void verifyOwnership(ChildProfile child, String username, boolean isAdmin, String errorMsg) {

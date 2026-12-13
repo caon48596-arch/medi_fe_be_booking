@@ -73,27 +73,43 @@ public class ChildProfile implements Serializable {
 
     @Transient
     public Integer getAgeYears() {
-        if (dateOfBirth == null) {
-            return null;
-        }
-        LocalDate today = LocalDate.now(AppoinmentService.CLINIC_ZONE);
-        if (dateOfBirth.isAfter(today)) {
-            return 0;
-        }
-        return Math.max(0, Period.between(dateOfBirth, today).getYears());
+        return getAgeYearsOn(LocalDate.now(AppoinmentService.CLINIC_ZONE));
     }
 
     @Transient
     public Integer getAgeMonths() {
-        Integer years = getAgeYears();
+        return getAgeMonthsOn(LocalDate.now(AppoinmentService.CLINIC_ZONE));
+    }
+
+    public Integer getAgeYearsOn(LocalDate referenceDate) {
+        return calculateAgeYears(dateOfBirth, referenceDate);
+    }
+
+    public Integer getAgeMonthsOn(LocalDate referenceDate) {
+        return calculateAgeMonths(dateOfBirth, referenceDate);
+    }
+
+    public static Integer calculateAgeYears(LocalDate dateOfBirth, LocalDate referenceDate) {
+        if (dateOfBirth == null) {
+            return null;
+        }
+        LocalDate ref = referenceDate != null ? referenceDate : LocalDate.now(AppoinmentService.CLINIC_ZONE);
+        if (dateOfBirth.isAfter(ref)) {
+            return 0;
+        }
+        return Math.max(0, Period.between(dateOfBirth, ref).getYears());
+    }
+
+    public static Integer calculateAgeMonths(LocalDate dateOfBirth, LocalDate referenceDate) {
+        Integer years = calculateAgeYears(dateOfBirth, referenceDate);
         if (years == null || years > 0) {
             return null;
         }
-        LocalDate today = LocalDate.now(AppoinmentService.CLINIC_ZONE);
-        if (dateOfBirth.isAfter(today)) {
+        LocalDate ref = referenceDate != null ? referenceDate : LocalDate.now(AppoinmentService.CLINIC_ZONE);
+        if (dateOfBirth.isAfter(ref)) {
             return 0;
         }
-        return Math.max(0, Period.between(dateOfBirth, today).getMonths());
+        return Math.max(0, Period.between(dateOfBirth, ref).getMonths());
     }
 
     @Transient
