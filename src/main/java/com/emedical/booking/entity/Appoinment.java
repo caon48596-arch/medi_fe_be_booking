@@ -71,6 +71,15 @@ public class Appoinment implements Serializable {
     private Integer patientAge;
     @Column(name = "patient_age_months")
     private Integer patientAgeMonths;
+    @Column(name = "patient_allergies", length = 500)
+    private String patientAllergies;
+    @Column(name = "patient_weight_kg")
+    private Double patientWeightKg;
+    @Builder.Default
+    @Column(name = "emergency_warning", nullable = false, columnDefinition = "boolean default false")
+    private boolean emergencyWarning = false;
+    @Column(name = "emergency_symptoms", length = 500)
+    private String emergencySymptoms;
     private Long patient_id;
     private String doctorUsername;
     private LocalDate date;

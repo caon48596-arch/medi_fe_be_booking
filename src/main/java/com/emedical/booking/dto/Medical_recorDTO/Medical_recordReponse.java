@@ -1,5 +1,7 @@
 package com.emedical.booking.dto.Medical_recorDTO;
 
+import java.time.LocalDate;
+
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -17,6 +19,10 @@ public class Medical_recordReponse {
     private String treatment;
     private String prescription;
     private String note;
+    private LocalDate followUpDate;
+    private Double examFee;
+    private Double medicineFee;
+    private Boolean confirmAllergyOverride;
     private Long patient_id;
     private String username;
     private Long doctorId;

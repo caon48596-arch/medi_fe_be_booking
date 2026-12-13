@@ -134,6 +134,8 @@ export default function UserSection({
   const [guestAgeMonths, setGuestAgeMonths] = useState('');
   const [guestPhone, setGuestPhone] = useState(initialPatient.phone);
   const [guestEmail, setGuestEmail] = useState('');
+  const [guestWeightKg, setGuestWeightKg] = useState('');
+  const [guestAllergies, setGuestAllergies] = useState('');
   const [lastBookedAppointment, setLastBookedAppointment] = useState(null);
   const [recentAppointments, setRecentAppointments] = useState(loadRecentAppointments);
 
@@ -213,6 +215,8 @@ export default function UserSection({
       setGuestName(child.fullName || '');
       setGuestAge(child.ageYears != null ? String(child.ageYears) : '0');
       setGuestAgeMonths(child.ageMonths != null ? String(child.ageMonths) : '');
+      setGuestWeightKg(child.weightKg != null ? String(child.weightKg) : '');
+      setGuestAllergies(child.allergies || '');
     }
   };
 
@@ -473,6 +477,8 @@ export default function UserSection({
       patientName: guestName.trim(),
       patientAge: parsedAge,
       patientAgeMonths: parsedAge === 0 ? parsedMonths : null,
+      weightKg: guestWeightKg !== '' ? Number(guestWeightKg) : null,
+      allergies: guestAllergies.trim() || null,
       phone: guestPhone.trim(),
       email: guestEmail.trim() || null,
       specialty: resolvedSpecialty,
@@ -951,6 +957,38 @@ export default function UserSection({
                   onChange={(e) => setGuestEmail(e.target.value)}
                   placeholder="benhnhan@example.com"
                   maxLength={120}
+                />
+              </div>
+
+              <div className="form-field">
+                <label className="form-label" htmlFor="guestWeightInput">
+                  Cân nặng (kg - không bắt buộc)
+                </label>
+                <input
+                  id="guestWeightInput"
+                  type="number"
+                  step="0.1"
+                  min="0.5"
+                  max="250"
+                  className="form-control"
+                  value={guestWeightKg}
+                  onChange={(e) => setGuestWeightKg(e.target.value)}
+                  placeholder="Ví dụ: 14.5 hoặc 58"
+                />
+              </div>
+
+              <div className="form-field">
+                <label className="form-label" htmlFor="guestAllergiesInput">
+                  Tiền sử dị ứng thuốc / thức ăn (không bắt buộc)
+                </label>
+                <input
+                  id="guestAllergiesInput"
+                  type="text"
+                  className="form-control"
+                  value={guestAllergies}
+                  onChange={(e) => setGuestAllergies(e.target.value)}
+                  placeholder="Ví dụ: Dị ứng Penicillin, hải sản (để trống nếu không có)"
+                  maxLength={400}
                 />
               </div>
             </div>

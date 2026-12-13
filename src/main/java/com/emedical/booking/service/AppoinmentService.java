@@ -62,6 +62,7 @@ public class AppoinmentService {
     private final ChildProfileRepository childProfileRepository;
     private final DoctorSlotsService doctorSlotsService;
     private final EmailService emailService;
+    private final ClinicCatalogService clinicCatalogService;
 
     public Appoinment createAppointment(AppoinmentRequestDTO appoinmentRequestDTO) {
         log.info("Creating appointment for patient ID: {}", appoinmentRequestDTO.getPatienId());
@@ -95,6 +96,10 @@ public class AppoinmentService {
 
     public Appoinment bookAppointment(BookingRequest bookingRequest) {
         log.info("User {} đang đặt lịch với chuyên khoa: {}", bookingRequest.getUsername(), bookingRequest.getSpecialty());
+
+        if (bookingRequest.getWeightKg() != null && bookingRequest.getWeightKg() <= 0) {
+            throw new RuntimeException("Cân nặng phải lớn hơn 0");
+        }
 
         User user = null;
         if (bookingRequest.getUsername() != null && !bookingRequest.getUsername().isBlank()) {
@@ -183,6 +188,28 @@ public class AppoinmentService {
                     .collect(java.util.stream.Collectors.joining(", "));
         }
 
+        String resolvedAllergies = (bookingRequest.getAllergies() != null && !bookingRequest.getAllergies().isBlank())
+                ? bookingRequest.getAllergies().trim()
+                : (childProfile != null ? childProfile.getAllergies() : null);
+        Double resolvedWeightKg = bookingRequest.getWeightKg() != null
+                ? bookingRequest.getWeightKg()
+                : (childProfile != null ? childProfile.getWeightKg() : null);
+
+        Map<String, Object> triage = clinicCatalogService.suggestDepartment(
+                resolvedAge,
+                resolvedAgeMonths,
+                bookingRequest.getSymptoms(),
+                resolvedReason);
+        boolean hasEmergency = Boolean.TRUE.equals(triage.get("hasEmergencyWarning"));
+        String emergencySymptomsStr = null;
+        Object rawEmergencyList = triage.get("matchedEmergencySymptoms");
+        if (rawEmergencyList instanceof List<?> list && !list.isEmpty()) {
+            emergencySymptomsStr = list.stream()
+                    .map(String::valueOf)
+                    .filter(s -> !s.isBlank())
+                    .collect(java.util.stream.Collectors.joining(", "));
+        }
+
         Appoinment appoinment = Appoinment.builder()
                 .user(user)
                 .childProfile(childProfile)
@@ -192,6 +219,10 @@ public class AppoinmentService {
                 .patientName(patientName)
                 .patientAge(resolvedAge)
                 .patientAgeMonths(resolvedAgeMonths)
+                .patientAllergies(resolvedAllergies)
+                .patientWeightKg(resolvedWeightKg)
+                .emergencyWarning(hasEmergency)
+                .emergencySymptoms(emergencySymptomsStr)
                 .patient_id(user != null ? user.getUser_id() : null)
                 .doctorUsername(doctor != null ? doctor.getUsername() : null)
                 .email(email)

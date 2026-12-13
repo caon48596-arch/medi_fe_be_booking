@@ -23,6 +23,8 @@ public class BookingRequest {
     private Integer patientAge;
     private Integer patientAgeMonths;
     private Long childProfileId;
+    private String allergies;
+    private Double weightKg;
     private String phone;
     private String email;
 }

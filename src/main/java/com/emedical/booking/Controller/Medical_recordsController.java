@@ -5,6 +5,7 @@ import java.util.List;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -50,8 +51,37 @@ public class Medical_recordsController {
             medical_recordReponse.setDoctorId(currentDoctor.getDoctor_id());
             medical_recordReponse.setDoctorUsername(currentDoctor.getUsername());
         }
-        Medical_records medical_records = medical_recordsService.createMedical(medical_recordReponse);
+        Medical_records medical_records = medical_recordsService.createMedical(
+                medical_recordReponse,
+                authentication.getName(),
+                isAdmin(authentication));
         return ResponseEntity.ok(new ResponseDTO<>(true, "Creating medical record successfully", medical_records));
+    }
+
+    @GetMapping("/{id}")
+    public ResponseEntity<ResponseDTO<Medical_records>> getMedicalRecordById(
+            @PathVariable Long id,
+            Authentication authentication) {
+        requireAuthenticated(authentication);
+        Medical_records record = medical_recordsService.getMedicalRecordById(
+                id,
+                authentication.getName(),
+                isAdmin(authentication),
+                hasRole(authentication, "ROLE_DOCTOR"));
+        return ResponseEntity.ok(new ResponseDTO<>(true, "Lấy phiếu khám thành công", record));
+    }
+
+    @GetMapping("/by-appointment/{appointmentId}")
+    public ResponseEntity<ResponseDTO<Medical_records>> getMedicalRecordByAppointmentId(
+            @PathVariable Long appointmentId,
+            Authentication authentication) {
+        requireAuthenticated(authentication);
+        Medical_records record = medical_recordsService.getMedicalRecordByAppointmentId(
+                appointmentId,
+                authentication.getName(),
+                isAdmin(authentication),
+                hasRole(authentication, "ROLE_DOCTOR"));
+        return ResponseEntity.ok(new ResponseDTO<>(true, "Lấy phiếu khám theo lịch hẹn thành công", record));
     }
 
     @RequestMapping(value = {"/read", "/list"}, method = { RequestMethod.POST, RequestMethod.GET })

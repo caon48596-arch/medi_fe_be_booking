@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Baby, CalendarPlus, Edit3, Plus, RefreshCw, Trash2, X } from 'lucide-react';
-import { childApi, userApi } from '../services/api';
+import { Baby, CalendarPlus, Edit3, Plus, Printer, RefreshCw, Trash2, X } from 'lucide-react';
+import MedicalDocumentPrintModal from './MedicalDocumentPrintModal';
+import { childApi, medicalRecordsApi, userApi } from '../services/api';
 
 const getTodayVN = () => {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -71,7 +72,9 @@ export default function ParentChildrenSection({ currentUser, showToast, onBookFo
   const [loadingChildren, setLoadingChildren] = useState(false);
 
   const [appointments, setAppointments] = useState([]);
+  const [medicalRecords, setMedicalRecords] = useState([]);
   const [loadingAppointments, setLoadingAppointments] = useState(false);
+  const [printContext, setPrintContext] = useState(null);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingChild, setEditingChild] = useState(null);
@@ -114,15 +117,29 @@ export default function ParentChildrenSection({ currentUser, showToast, onBookFo
   const loadAppointments = async () => {
     setLoadingAppointments(true);
     try {
-      const res = await userApi.getAppointments(currentUser);
-      const list = Array.isArray(res.data) ? res.data : [];
+      const [appsRes, recsRes] = await Promise.all([
+        userApi.getAppointments(currentUser),
+        medicalRecordsApi.read().catch(() => ({ data: [] })),
+      ]);
+      const list = Array.isArray(appsRes.data) ? appsRes.data : [];
       list.sort((a, b) => (b.appoinments_id || 0) - (a.appoinments_id || 0));
       setAppointments(list);
+      setMedicalRecords(Array.isArray(recsRes.data) ? recsRes.data : []);
     } catch {
       setAppointments([]);
+      setMedicalRecords([]);
     } finally {
       setLoadingAppointments(false);
     }
+  };
+
+  const findRecordForAppointment = (appId) => {
+    if (!appId || !medicalRecords.length) return null;
+    return medicalRecords.find(
+      (rec) =>
+        (rec.appointmentId != null && Number(rec.appointmentId) === Number(appId)) ||
+        (rec.appoinmentId != null && Number(rec.appoinmentId) === Number(appId))
+    ) || null;
   };
 
   const openAddModal = () => {
@@ -342,11 +359,13 @@ export default function ParentChildrenSection({ currentUser, showToast, onBookFo
                   <th>Ngày &amp; Giờ</th>
                   <th>Triệu chứng</th>
                   <th>Trạng thái</th>
+                  <th style={{ textAlign: 'right' }}>Phiếu khám</th>
                 </tr>
               </thead>
               <tbody>
                 {appointments.map((app) => {
                   const ageLabel = formatAppointmentAge(app);
+                  const linkedRecord = findRecordForAppointment(app.appoinments_id);
                   return (
                     <tr key={app.appoinments_id}>
                       <td><strong>#{app.appoinments_id}</strong></td>
@@ -364,6 +383,22 @@ export default function ParentChildrenSection({ currentUser, showToast, onBookFo
                       </td>
                       <td>{app.reason || '--'}</td>
                       <td>{getStatusBadge(app.status)}</td>
+                      <td style={{ textAlign: 'right' }}>
+                        {linkedRecord ? (
+                          <button
+                            type="button"
+                            className="btn btn-outline-primary btn-sm"
+                            onClick={() =>
+                              setPrintContext({ record: linkedRecord, appointment: app })
+                            }
+                          >
+                            <Printer size={13} />
+                            <span>Xem / In Đơn &amp; Phiếu thu</span>
+                          </button>
+                        ) : (
+                          <span className="td-muted">Chưa có</span>
+                        )}
+                      </td>
                     </tr>
                   );
                 })}
@@ -504,6 +539,14 @@ export default function ParentChildrenSection({ currentUser, showToast, onBookFo
             </form>
           </div>
         </div>
+      )}
+
+      {printContext && (
+        <MedicalDocumentPrintModal
+          record={printContext.record}
+          appointment={printContext.appointment}
+          onClose={() => setPrintContext(null)}
+        />
       )}
     </div>
   );

@@ -20,6 +20,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 import com.emedical.booking.repository.AppoinmentRepository;
+import com.emedical.booking.repository.ChildProfileRepository;
 import com.emedical.booking.repository.DoctorRepository;
 import com.emedical.booking.repository.DoctorSlotRepository;
 import com.emedical.booking.repository.Medical_recordsRepository;
@@ -51,6 +52,9 @@ class Ec2ApiAndProxyCompatibilityTest {
     private Medical_recordsRepository medicalRecordsRepository;
 
     @Autowired
+    private ChildProfileRepository childProfileRepository;
+
+    @Autowired
     private UserRepository userRepository;
 
     @Autowired
@@ -70,6 +74,7 @@ class Ec2ApiAndProxyCompatibilityTest {
         otpService.clearRateLimits();
         medicalRecordsRepository.deleteAll();
         appoinmentRepository.deleteAll();
+        childProfileRepository.deleteAll();
         doctorSlotRepository.deleteAll();
         userRepository.deleteAll();
         doctorRepository.deleteAll();
@@ -286,6 +291,7 @@ class Ec2ApiAndProxyCompatibilityTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
+                                  "appointmentId": %d,
                                   "patient_id": %d,
                                   "doctorId": %d,
                                   "doctorUsername": "ec2_doctor",
@@ -294,7 +300,7 @@ class Ec2ApiAndProxyCompatibilityTest {
                                   "treatment": "Duy trì vận động",
                                   "prescription": "Vitamin tổng hợp"
                                 }
-                                """.formatted(patientId, doctorId)))
+                                """.formatted(ec2AppointmentId, patientId, doctorId)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true));
 

@@ -26,6 +26,7 @@ import com.emedical.booking.entity.DoctorSlot;
 import com.emedical.booking.entity.User;
 
 import com.emedical.booking.repository.AppoinmentRepository;
+import com.emedical.booking.repository.ChildProfileRepository;
 import com.emedical.booking.repository.DoctorRepository;
 import com.emedical.booking.repository.DoctorSlotRepository;
 import com.emedical.booking.repository.Medical_recordsRepository;
@@ -57,6 +58,9 @@ class BackendSolidApiContractTest {
     private Medical_recordsRepository medicalRecordsRepository;
 
     @Autowired
+    private ChildProfileRepository childProfileRepository;
+
+    @Autowired
     private UserRepository userRepository;
 
     @Autowired
@@ -79,6 +83,7 @@ class BackendSolidApiContractTest {
         otpService.clearRateLimits();
         medicalRecordsRepository.deleteAll();
         appoinmentRepository.deleteAll();
+        childProfileRepository.deleteAll();
         doctorSlotRepository.deleteAll();
         userRepository.deleteAll();
         doctorRepository.deleteAll();

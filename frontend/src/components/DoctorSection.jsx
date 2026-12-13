@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Check, Lock, Plus, RefreshCw, X } from 'lucide-react';
+import { AlertTriangle, Check, Lock, Plus, Printer, RefreshCw, X } from 'lucide-react';
+import MedicalDocumentPrintModal from './MedicalDocumentPrintModal';
 import {
   doctorApi,
   slotApi,
@@ -35,6 +36,87 @@ const isTerminalOrInactiveStatus = (status) =>
 const isPendingStatus = (status) =>
   status === 'PENDING' || status === 'REASSIGNED_PENDING';
 
+const ALLERGY_DISCLAIMER =
+  'Cảnh báo dị ứng thuốc chỉ mang tính hỗ trợ, KHÔNG thay thế việc bác sĩ kiểm tra lâm sàng và tiền sử dị ứng thực tế của bệnh nhân.';
+
+const NON_ALLERGY_TOKENS = new Set([
+  'khong',
+  'khong co',
+  'khong ghi nhan',
+  'khong co tien su di ung',
+  'khong di ung',
+  'khong co di ung',
+  'chua ro di ung',
+  'khong biet',
+  'chua ro',
+  'none',
+  'no',
+  'na',
+  '-',
+]);
+
+const stripAccentsAndLower = (input) => {
+  if (!input) return '';
+  return String(input)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[đĐ]/g, 'd')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+};
+
+const isAlphaNumChar = (ch) => /[\p{L}\p{N}]/u.test(ch);
+
+const containsWholePhrase = (text, phrase) => {
+  if (!text || !phrase) return false;
+  let idx = 0;
+  while ((idx = text.indexOf(phrase, idx)) >= 0) {
+    const startOk = idx === 0 || !isAlphaNumChar(text[idx - 1]);
+    const endIdx = idx + phrase.length;
+    const endOk = endIdx === text.length || !isAlphaNumChar(text[endIdx]);
+    if (startOk && endOk) return true;
+    idx += 1;
+  }
+  return false;
+};
+
+const detectAllergyConflicts = (allergies, prescription) => {
+  if (!allergies || !prescription) return [];
+  const normPrescription = String(prescription)
+    .split(/\r?\n/)
+    .map((line) => stripAccentsAndLower(line.split(/\s+-\s+|\s+\|\s+|\t|\s*[–—]\s+|:\s+/)[0]))
+    .filter(Boolean)
+    .join('\n');
+  if (!normPrescription) return [];
+  const matched = [];
+  const seen = new Set();
+  String(allergies)
+    .split(/[,;/\n|]+/)
+    .forEach((raw) => {
+      const clean = stripAccentsAndLower(raw)
+        .replace(/^(di ung thuoc|di ung khang sinh|di ung voi|di ung)\s+/, '')
+        .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')
+        .trim();
+      if (clean.length < 2 || NON_ALLERGY_TOKENS.has(clean)) return;
+      if (containsWholePhrase(normPrescription, clean) && !seen.has(clean)) {
+        seen.add(clean);
+        matched.push(clean);
+      }
+    });
+  return matched;
+};
+
+const formatPatientAge = (app) => {
+  if (app?.patientAge === 0 && app?.patientAgeMonths != null) {
+    return `${app.patientAgeMonths} tháng tuổi`;
+  }
+  if (app?.patientAge != null) {
+    return `${app.patientAge} tuổi`;
+  }
+  return '--';
+};
+
 export default function DoctorSection({ currentUser, showToast }) {
   const [doctorInfo, setDoctorInfo] = useState(null);
   const [doctorId, setDoctorId] = useState('');
@@ -64,8 +146,18 @@ export default function DoctorSection({ currentUser, showToast }) {
     diagnosis: '',
     prescription: '',
     note: '',
+    followUpDate: '',
+    examFee: '',
+    medicineFee: '',
+    confirmAllergyOverride: false,
   });
   const [savingExam, setSavingExam] = useState(false);
+  const [printContext, setPrintContext] = useState(null);
+
+  const liveAllergyConflicts = useMemo(
+    () => detectAllergyConflicts(examTarget?.patientAllergies, examForm.prescription),
+    [examTarget, examForm.prescription]
+  );
 
   useEffect(() => {
     if (currentUser) {
@@ -178,20 +270,21 @@ export default function DoctorSection({ currentUser, showToast }) {
   };
 
   const findExistingRecord = (app) => {
-    if (!medicalRecords.length) return null;
-    if (app.appoinments_id != null) {
-      const exactByAppId = medicalRecords.find(
-        (rec) =>
-          (rec.appointmentId != null && Number(rec.appointmentId) === Number(app.appoinments_id)) ||
-          (rec.appoinmentId != null && Number(rec.appoinmentId) === Number(app.appoinments_id))
-      );
-      if (exactByAppId) return exactByAppId;
-    }
+    if (!medicalRecords.length || app?.appoinments_id == null) return null;
+    const exactByAppId = medicalRecords.find(
+      (rec) =>
+        (rec.appointmentId != null && Number(rec.appointmentId) === Number(app.appoinments_id)) ||
+        (rec.appoinmentId != null && Number(rec.appoinmentId) === Number(app.appoinments_id))
+    );
+    if (exactByAppId) return exactByAppId;
+
+    // Fallback chỉ cho dữ liệu cũ chưa gắn appointmentId
     const appPatientId = app.patient_id || app.user?.user_id;
     const appPatientName = (app.patientName || app.user?.username || '').toLowerCase();
     const appReason = (app.reason || '').trim().toLowerCase();
 
-    const matches = medicalRecords.filter((rec) => {
+    const legacyMatches = medicalRecords.filter((rec) => {
+      if (rec.appointmentId != null || rec.appoinmentId != null) return false;
       const pidMatch =
         appPatientId && rec.patient_id && Number(rec.patient_id) === Number(appPatientId);
       const pnameMatch =
@@ -205,11 +298,11 @@ export default function DoctorSection({ currentUser, showToast }) {
       return (pidMatch || pnameMatch) && docMatch;
     });
 
-    if (matches.length === 0) return null;
-    const exactReason = matches.find(
+    if (legacyMatches.length === 0) return null;
+    const exactReason = legacyMatches.find(
       (rec) => appReason && (rec.reason || '').trim().toLowerCase() === appReason
     );
-    return exactReason || matches[matches.length - 1];
+    return exactReason || legacyMatches[legacyMatches.length - 1];
   };
 
   const handleOpenAddSlotModal = () => {
@@ -309,6 +402,10 @@ export default function DoctorSection({ currentUser, showToast }) {
       diagnosis: existing?.diagnosis || '',
       prescription: existing?.prescription || '',
       note: existing?.note || '',
+      followUpDate: existing?.followUpDate || '',
+      examFee: existing?.examFee != null ? String(existing.examFee) : '',
+      medicineFee: existing?.medicineFee != null ? String(existing.medicineFee) : '',
+      confirmAllergyOverride: Boolean(existing?.allergyWarningConfirmed),
     });
   };
 
@@ -317,6 +414,13 @@ export default function DoctorSection({ currentUser, showToast }) {
     if (!examTarget) return;
     if (!examForm.diagnosis.trim() || !examForm.prescription.trim()) {
       showToast?.('Vui lòng nhập đầy đủ chẩn đoán và đơn thuốc.', 'error');
+      return;
+    }
+    if (liveAllergyConflicts.length > 0 && !examForm.confirmAllergyOverride) {
+      showToast?.(
+        `Đơn thuốc khớp tiền sử dị ứng (${liveAllergyConflicts.join(', ')}). Vui lòng xác nhận trước khi lưu.`,
+        'error'
+      );
       return;
     }
 
@@ -338,6 +442,10 @@ export default function DoctorSection({ currentUser, showToast }) {
         treatment: '',
         prescription: examForm.prescription.trim(),
         note: examForm.note.trim(),
+        followUpDate: examForm.followUpDate || null,
+        examFee: examForm.examFee !== '' ? Number(examForm.examFee) : null,
+        medicineFee: examForm.medicineFee !== '' ? Number(examForm.medicineFee) : null,
+        confirmAllergyOverride: examForm.confirmAllergyOverride,
       };
 
       if (examForm.medical_recordId) {
@@ -568,91 +676,142 @@ export default function DoctorSection({ currentUser, showToast }) {
         ) : (
           <div className="table-wrap">
             <table className="clean-table">
-              <thead>
-                <tr>
-                  <th>Khung giờ</th>
-                  <th>Tên bệnh nhân</th>
-                  <th>Triệu chứng ban đầu</th>
-                  <th>Trạng thái</th>
-                  <th style={{ textAlign: 'right' }}>Thao tác</th>
-                </tr>
-              </thead>
-              <tbody>
-                {activeAppointments.map((app) => {
-                  const isCompleted = app.status === 'COMPLETED';
-                  const isPending = isPendingStatus(app.status);
-                  const isBusy = busyAppointmentId === app.appoinments_id;
-                  const patientDisplay =
-                    app.patientName ||
-                    app.user?.full_name ||
-                    app.user?.username ||
-                    'Bệnh nhân';
+                <thead>
+                  <tr>
+                    <th>Khung giờ</th>
+                    <th>Bệnh nhân (Tuổi / Cân nặng)</th>
+                    <th>Triệu chứng &amp; Dị ứng</th>
+                    <th>Trạng thái</th>
+                    <th style={{ textAlign: 'right' }}>Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {activeAppointments.map((app) => {
+                    const isCompleted = app.status === 'COMPLETED';
+                    const isPending = isPendingStatus(app.status);
+                    const isBusy = busyAppointmentId === app.appoinments_id;
+                    const existingRecord = findExistingRecord(app);
+                    const patientDisplay =
+                      app.patientName ||
+                      app.user?.full_name ||
+                      app.user?.username ||
+                      'Bệnh nhân';
 
-                  return (
-                    <tr key={app.appoinments_id}>
-                      <td data-label="Khung giờ" className="code-cell">
-                        {formatTimeShort(app.startTime)} • {formatDateVN(app.date)}
-                      </td>
-                      <td data-label="Tên bệnh nhân">{patientDisplay}</td>
-                      <td data-label="Triệu chứng ban đầu" className="symptom-cell">
-                        {app.reason || 'Không có mô tả'}
-                      </td>
-                      <td data-label="Trạng thái">
-                        {renderAppointmentStatusBadge(app.status)}
-                      </td>
-                      <td className="actions-cell">
-                        {isPending ? (
-                          <>
-                            <button
-                              type="button"
-                              className="btn btn-primary btn-sm"
-                              disabled={isBusy}
-                              onClick={() => handleConfirmAppointment(app.appoinments_id)}
-                            >
-                              Xác nhận lịch khám
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-danger-outline btn-sm"
-                              disabled={isBusy}
-                              onClick={() => handleRejectAppointment(app.appoinments_id)}
-                            >
-                              Từ chối
-                            </button>
-                          </>
-                        ) : isCompleted ? (
-                          <button
-                            type="button"
-                            className="btn btn-outline-primary btn-sm"
-                            onClick={() => handleOpenExamModal(app)}
-                          >
-                            Xem / Sửa phiếu khám
-                          </button>
-                        ) : (
-                          <>
-                            <button
-                              type="button"
-                              className="btn btn-primary btn-sm"
-                              disabled={isBusy}
-                              onClick={() => handleOpenExamModal(app)}
-                            >
-                              Lập phiếu khám
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-outline-primary btn-sm"
-                              disabled={isBusy}
-                              onClick={() => handleCompleteAppointment(app.appoinments_id)}
-                            >
-                              Khám xong
-                            </button>
-                          </>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
+                    return (
+                      <tr key={app.appoinments_id}>
+                        <td data-label="Khung giờ" className="code-cell">
+                          {formatTimeShort(app.startTime)} • {formatDateVN(app.date)}
+                        </td>
+                        <td data-label="Bệnh nhân">
+                          <div><strong>{patientDisplay}</strong></div>
+                          <div className="td-muted">
+                            Tuổi: {formatPatientAge(app)}
+                            {app.patientWeightKg != null ? ` · Nặng: ${app.patientWeightKg} kg` : ''}
+                          </div>
+                        </td>
+                        <td data-label="Triệu chứng & Dị ứng" className="symptom-cell">
+                          <div>{app.reason || 'Không có mô tả'}</div>
+                          {app.emergencyWarning && (
+                            <div style={{ marginTop: '4px' }}>
+                              <span className="emergency-badge">
+                                <AlertTriangle size={12} />
+                                <span>
+                                  Cảnh báo nguy hiểm
+                                  {app.emergencySymptoms ? `: ${app.emergencySymptoms}` : ''}
+                                </span>
+                              </span>
+                            </div>
+                          )}
+                          {app.patientAllergies && (
+                            <div style={{ marginTop: '4px' }}>
+                              <span className="allergy-badge">
+                                Dị ứng: {app.patientAllergies}
+                              </span>
+                            </div>
+                          )}
+                        </td>
+                        <td data-label="Trạng thái">
+                          {renderAppointmentStatusBadge(app.status)}
+                        </td>
+                        <td className="actions-cell">
+                          {isPending ? (
+                            <>
+                              <button
+                                type="button"
+                                className="btn btn-primary btn-sm"
+                                disabled={isBusy}
+                                onClick={() => handleConfirmAppointment(app.appoinments_id)}
+                              >
+                                Xác nhận lịch khám
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-danger-outline btn-sm"
+                                disabled={isBusy}
+                                onClick={() => handleRejectAppointment(app.appoinments_id)}
+                              >
+                                Từ chối
+                              </button>
+                            </>
+                          ) : isCompleted ? (
+                            <>
+                              <button
+                                type="button"
+                                className="btn btn-outline-primary btn-sm"
+                                onClick={() => handleOpenExamModal(app)}
+                              >
+                                Xem / Sửa phiếu khám
+                              </button>
+                              {existingRecord && (
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  onClick={() =>
+                                    setPrintContext({ record: existingRecord, appointment: app })
+                                  }
+                                >
+                                  <Printer size={13} />
+                                  <span>In Đơn / Phiếu thu</span>
+                                </button>
+                              )}
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                className="btn btn-primary btn-sm"
+                                disabled={isBusy}
+                                onClick={() => handleOpenExamModal(app)}
+                              >
+                                Lập phiếu khám
+                              </button>
+                              {existingRecord && (
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  onClick={() =>
+                                    setPrintContext({ record: existingRecord, appointment: app })
+                                  }
+                                >
+                                  <Printer size={13} />
+                                  <span>In</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="btn btn-outline-primary btn-sm"
+                                disabled={isBusy}
+                                onClick={() => handleCompleteAppointment(app.appoinments_id)}
+                              >
+                                Khám xong
+                              </button>
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
             </table>
           </div>
         )}
@@ -794,9 +953,9 @@ export default function DoctorSection({ currentUser, showToast }) {
 
             <div
               className="record-detail-item"
-              style={{ marginBottom: '16px' }}
+              style={{ marginBottom: '14px' }}
             >
-              <div className="record-detail-label">Thông tin tiếp nhận</div>
+              <div className="record-detail-label">Thông tin tiếp nhận lâm sàng</div>
               <div className="record-detail-value">
                 <strong>
                   {examTarget.patientName ||
@@ -804,16 +963,38 @@ export default function DoctorSection({ currentUser, showToast }) {
                     examTarget.user?.username ||
                     'Bệnh nhân'}
                 </strong>{' '}
-                • {formatTimeShort(examTarget.startTime)} ({formatDateVN(examTarget.date)})
+                • Tuổi: <strong>{formatPatientAge(examTarget)}</strong>
+                {examTarget.patientWeightKg != null && (
+                  <> • Cân nặng: <strong>{examTarget.patientWeightKg} kg</strong></>
+                )}
                 <br />
-                Triệu chứng: {examTarget.reason || 'Không ghi chú'}
+                Lịch hẹn #{examTarget.appoinments_id} • {formatTimeShort(examTarget.startTime)} ({formatDateVN(examTarget.date)})
+                <br />
+                Triệu chứng đã khai: {examTarget.reason || 'Không ghi chú'}
+                <br />
+                Tiền sử dị ứng:{' '}
+                {examTarget.patientAllergies ? (
+                  <strong style={{ color: '#B91C1C' }}>{examTarget.patientAllergies}</strong>
+                ) : (
+                  'Không ghi nhận'
+                )}
               </div>
             </div>
+
+            {examTarget.emergencyWarning && (
+              <div className="inline-alert inline-alert-danger" style={{ marginBottom: '14px' }}>
+                <AlertTriangle size={17} style={{ flexShrink: 0, marginTop: '2px' }} />
+                <div>
+                  <strong>Cảnh báo dấu hiệu nguy hiểm:</strong>{' '}
+                  {examTarget.emergencySymptoms || 'Có triệu chứng cảnh báo cấp cứu'}
+                </div>
+              </div>
+            )}
 
             <form onSubmit={handleSaveExamRecord} className="form-stack">
               <div className="form-field">
                 <label className="form-label" htmlFor="examDiagnosis">
-                  Chẩn đoán
+                  Chẩn đoán *
                 </label>
                 <input
                   id="examDiagnosis"
@@ -830,17 +1011,101 @@ export default function DoctorSection({ currentUser, showToast }) {
 
               <div className="form-field">
                 <label className="form-label" htmlFor="examPrescription">
-                  Đơn thuốc
+                  Đơn thuốc *
                 </label>
                 <textarea
                   id="examPrescription"
                   className="form-control"
                   value={examForm.prescription}
                   onChange={(e) =>
-                    setExamForm({ ...examForm, prescription: e.target.value })
+                    setExamForm({
+                      ...examForm,
+                      prescription: e.target.value,
+                      confirmAllergyOverride: false,
+                    })
                   }
                   placeholder="Tên thuốc, liều lượng và cách dùng..."
                   required
+                />
+              </div>
+
+              {liveAllergyConflicts.length > 0 && (
+                <div className="inline-alert inline-alert-danger" role="alert">
+                  <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    <div>
+                      <strong>CẢNH BÁO DỊ ỨNG THUỐC:</strong> Đơn thuốc có chứa thành phần khớp với
+                      tiền sử dị ứng (<strong>{liveAllergyConflicts.join(', ')}</strong>).
+                    </div>
+                    <div style={{ fontSize: '12.5px' }}>{ALLERGY_DISCLAIMER}</div>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 700, cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={examForm.confirmAllergyOverride}
+                        onChange={(e) =>
+                          setExamForm({
+                            ...examForm,
+                            confirmAllergyOverride: e.target.checked,
+                          })
+                        }
+                      />
+                      <span>Tôi (bác sĩ) đã kiểm tra và xác nhận vẫn lưu đơn thuốc này</span>
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              <div className="form-grid-2">
+                <div className="form-field">
+                  <label className="form-label" htmlFor="examFollowUpDate">
+                    Ngày tái khám (không bắt buộc)
+                  </label>
+                  <input
+                    id="examFollowUpDate"
+                    type="date"
+                    className="form-control"
+                    min={examTarget.date || getTodayISO()}
+                    value={examForm.followUpDate}
+                    onChange={(e) =>
+                      setExamForm({ ...examForm, followUpDate: e.target.value })
+                    }
+                  />
+                </div>
+
+                <div className="form-field">
+                  <label className="form-label" htmlFor="examFeeInput">
+                    Phí khám (VNĐ - để trống nếu chưa thu)
+                  </label>
+                  <input
+                    id="examFeeInput"
+                    type="number"
+                    min="0"
+                    step="1000"
+                    className="form-control"
+                    value={examForm.examFee}
+                    onChange={(e) =>
+                      setExamForm({ ...examForm, examFee: e.target.value })
+                    }
+                    placeholder="Nhập phí khám nếu có"
+                  />
+                </div>
+              </div>
+
+              <div className="form-field">
+                <label className="form-label" htmlFor="medicineFeeInput">
+                  Tiền thuốc (VNĐ - để trống nếu chưa tính)
+                </label>
+                <input
+                  id="medicineFeeInput"
+                  type="number"
+                  min="0"
+                  step="1000"
+                  className="form-control"
+                  value={examForm.medicineFee}
+                  onChange={(e) =>
+                    setExamForm({ ...examForm, medicineFee: e.target.value })
+                  }
+                  placeholder="Nhập tiền thuốc nếu có"
                 />
               </div>
 
@@ -855,7 +1120,7 @@ export default function DoctorSection({ currentUser, showToast }) {
                   onChange={(e) =>
                     setExamForm({ ...examForm, note: e.target.value })
                   }
-                  placeholder="Hướng dẫn sinh hoạt, lịch tái khám (nếu có)..."
+                  placeholder="Hướng dẫn sinh hoạt, theo dõi tại nhà..."
                 />
               </div>
 
@@ -879,6 +1144,14 @@ export default function DoctorSection({ currentUser, showToast }) {
             </form>
           </div>
         </div>
+      )}
+
+      {printContext && (
+        <MedicalDocumentPrintModal
+          record={printContext.record}
+          appointment={printContext.appointment}
+          onClose={() => setPrintContext(null)}
+        />
       )}
     </div>
   );

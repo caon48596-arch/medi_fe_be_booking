@@ -1,10 +1,12 @@
 package com.emedical.booking.entity;
 
 import java.io.Serializable;
+import java.time.LocalDate;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
+import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
@@ -47,6 +49,37 @@ public class Medical_records implements Serializable {
     private String treatment;
     private String prescription;
     private String note;
+
+    @Column(name = "follow_up_date")
+    private LocalDate followUpDate;
+
+    @Column(name = "exam_fee")
+    private Double examFee;
+
+    @Column(name = "medicine_fee")
+    private Double medicineFee;
+
+    @Builder.Default
+    @Column(name = "allergy_warning_confirmed", nullable = false, columnDefinition = "boolean default false")
+    private boolean allergyWarningConfirmed = false;
+
+    @Column(name = "allergy_warning_note", length = 500)
+    private String allergyWarningNote;
+
+    @Column(name = "patient_allergies", length = 500)
+    private String patientAllergies;
+
+    @Column(name = "patient_age")
+    private Integer patientAge;
+
+    @Column(name = "patient_age_months")
+    private Integer patientAgeMonths;
+
+    @Column(name = "patient_weight_kg")
+    private Double patientWeightKg;
+
+    @Column(name = "exam_date")
+    private LocalDate examDate;
 
     @JsonProperty("appointmentId")
     public Long getAppointmentId() {

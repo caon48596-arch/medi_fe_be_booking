@@ -248,6 +248,9 @@ export const medicalRecordsApi = {
     createClient().get('/api/medical-records/read', {
       params: medicalRecordId ? { medicalRecordId } : {},
     }),
+  getById: (id) => createClient().get(`/api/medical-records/${id}`),
+  getByAppointment: (appointmentId) =>
+    createClient().get(`/api/medical-records/by-appointment/${appointmentId}`),
   update: (data) => createClient().put('/api/medical-records/update', data),
   delete: (medicalRecordId) =>
     createClient().delete(`/api/medical-records/delete/${medicalRecordId}`),

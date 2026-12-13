@@ -2149,3 +2149,102 @@ textarea.form-control {
   padding-top: 8px;
   border-top: 1px solid var(--border);
 }
+
+/* ==================== PART 4: CLINICAL TRIAGE BADGES & PRINT SHEET ==================== */
+.emergency-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background-color: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+  color: #B91C1C;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.allergy-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background-color: #FFFBEB;
+  border: 1px solid #FCD34D;
+  color: #92400E;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.doc-preview-sheet {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background-color: #FFFFFF;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.doc-preview-sheet.size-a5 {
+  font-size: 13px;
+}
+
+.doc-preview-sheet.size-a4 {
+  font-size: 14px;
+  padding: 22px 26px;
+}
+
+.doc-preview-header {
+  text-align: center;
+  border-bottom: 2px solid var(--primary);
+  padding-bottom: 10px;
+}
+
+.doc-preview-clinic {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--primary-hover);
+  letter-spacing: 0.02em;
+}
+
+.doc-preview-title {
+  font-size: 17px;
+  font-weight: 800;
+  color: var(--text-main);
+  margin-top: 4px;
+}
+
+.doc-preview-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.doc-meta-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 14px;
+}
+
+.doc-section-box {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  background-color: var(--bg-page);
+}
+
+.doc-section-label {
+  font-weight: 700;
+  margin-bottom: 4px;
+  color: var(--text-main);
+}
+
+.doc-sign-footer {
+  display: flex;
+  justify-content: flex-end;
+  text-align: center;
+  padding-top: 12px;
+  font-weight: 600;
+}

@@ -70,7 +70,7 @@ services:
       MAIL_SMTP_AUTH: ${MAIL_SMTP_AUTH:-true}
       MAIL_SMTP_STARTTLS: ${MAIL_SMTP_STARTTLS:-true}
       MAIL_FROM: ${MAIL_FROM:-}
-      MAIL_FROM_NAME: ${MAIL_FROM_NAME:-Phòng khám Đa khoa MediSession}
+      MAIL_FROM_NAME: ${MAIL_FROM_NAME:-Phòng khám Đa khoa An Tâm}
       MAIL_ENABLED: ${MAIL_ENABLED:-true}
       MAIL_FALLBACK_ON_ERROR: ${MAIL_FALLBACK_ON_ERROR:-true}
       JAVA_OPTS: ${JAVA_OPTS:--Xms256m -Xmx512m}
