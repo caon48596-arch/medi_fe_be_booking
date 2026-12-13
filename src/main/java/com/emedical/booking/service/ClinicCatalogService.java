@@ -208,13 +208,28 @@ public class ClinicCatalogService {
 
     @Transactional(readOnly = true)
     public Map<String, Object> suggestDepartment(List<String> selectedSymptoms, String freeText) {
-        return suggestDepartment(null, selectedSymptoms, freeText);
+        return suggestDepartment(null, null, selectedSymptoms, freeText);
     }
 
     @Transactional(readOnly = true)
     public Map<String, Object> suggestDepartment(Integer age, List<String> selectedSymptoms, String freeText) {
+        return suggestDepartment(age, null, selectedSymptoms, freeText);
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> suggestDepartment(
+            Integer age,
+            Integer ageMonths,
+            List<String> selectedSymptoms,
+            String freeText) {
         if (age != null && (age < 0 || age > 150)) {
             throw new RuntimeException("Tuổi bệnh nhân không hợp lệ (0 - 150)");
+        }
+        if (ageMonths != null && (ageMonths < 0 || ageMonths > 11)) {
+            throw new RuntimeException("Số tháng tuổi không hợp lệ (0 - 11 tháng)");
+        }
+        if (age != null && age > 0 && ageMonths != null && ageMonths > 0) {
+            throw new RuntimeException("Chỉ nhập số tháng tuổi cho trẻ dưới 1 tuổi (tuổi = 0)");
         }
         List<String> normalizedSelected = new ArrayList<>();
         if (selectedSymptoms != null) {
@@ -268,7 +283,11 @@ public class ClinicCatalogService {
         String suggestionBasis;
         String suggestionReason;
 
-        if (age != null) {
+        if (ageMonths != null && (age == null || age == 0)) {
+            suggestedDepartment = NAME_PEDIATRICS;
+            suggestionBasis = "AGE";
+            suggestionReason = "Trẻ dưới 1 tuổi (" + ageMonths + " tháng tuổi) được ưu tiên khám tại khoa Nhi.";
+        } else if (age != null) {
             if (age < 16) {
                 suggestedDepartment = NAME_PEDIATRICS;
                 suggestionBasis = "AGE";
@@ -300,6 +319,7 @@ public class ClinicCatalogService {
         // Lưu ý nghiệp vụ bắt buộc: chỉ gợi ý khoa phù hợp, KHÔNG trả về tên bệnh hay tự chẩn đoán
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("age", age);
+        result.put("ageMonths", ageMonths);
         result.put("suggestedDepartment", suggestedDepartment);
         result.put("suggestionBasis", suggestionBasis);
         result.put("suggestionReason", suggestionReason);

@@ -21,6 +21,8 @@ public class BookingRequest {
     private String startTime;
     private String patientName;
     private Integer patientAge;
+    private Integer patientAgeMonths;
+    private Long childProfileId;
     private String phone;
     private String email;
 }

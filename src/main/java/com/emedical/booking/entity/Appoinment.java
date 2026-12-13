@@ -7,6 +7,7 @@ import java.time.LocalTime;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import jakarta.persistence.Entity;
+import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -57,9 +58,19 @@ public class Appoinment implements Serializable {
     @Column(name = "Doctor_id", insertable = false, updatable = false)
     private Long doctor_id;
     
+    @JsonIgnore
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "child_profile_id")
+    private ChildProfile childProfile;
+
+    @Column(name = "child_profile_id", insertable = false, updatable = false)
+    private Long childProfileId;
+
     private String patientName;
     @Column(name = "patient_age")
     private Integer patientAge;
+    @Column(name = "patient_age_months")
+    private Integer patientAgeMonths;
     private Long patient_id;
     private String doctorUsername;
     private LocalDate date;

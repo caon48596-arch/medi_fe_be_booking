@@ -1,0 +1,170 @@
+package com.emedical.booking.service;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.emedical.booking.entity.Appoinment;
+import com.emedical.booking.entity.ChildProfile;
+import com.emedical.booking.entity.User;
+import com.emedical.booking.repository.AppoinmentRepository;
+import com.emedical.booking.repository.ChildProfileRepository;
+import com.emedical.booking.repository.UserRepository;
+
+import lombok.RequiredArgsConstructor;
+
+@Service
+@RequiredArgsConstructor
+@Transactional
+public class ChildProfileService {
+
+    private final ChildProfileRepository childProfileRepository;
+    private final UserRepository userRepository;
+    private final AppoinmentRepository appoinmentRepository;
+
+    @Transactional(readOnly = true)
+    public List<ChildProfile> listMyChildren(String username) {
+        User parent = getUserByUsername(username);
+        return childProfileRepository.findByParentUserIdOrderByIdAsc(parent.getUser_id());
+    }
+
+    @Transactional(readOnly = true)
+    public ChildProfile getChild(Long childId, String username, boolean isAdmin) {
+        ChildProfile child = childProfileRepository.findById(childId)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy hồ sơ bé ID: " + childId));
+        verifyOwnership(child, username, isAdmin, "Bạn không có quyền xem hồ sơ bé của người khác");
+        return child;
+    }
+
+    public ChildProfile createChild(
+            String username,
+            String fullName,
+            LocalDate dateOfBirth,
+            String gender,
+            Double weightKg,
+            String allergies,
+            String vaccinationNote,
+            String notes) {
+        User parent = getUserByUsername(username);
+        validateChildInput(fullName, dateOfBirth, weightKg, true);
+
+        LocalDateTime now = LocalDateTime.now(AppoinmentService.CLINIC_ZONE);
+        ChildProfile child = ChildProfile.builder()
+                .parent(parent)
+                .fullName(fullName.trim())
+                .dateOfBirth(dateOfBirth)
+                .gender(trimToNull(gender))
+                .weightKg(weightKg)
+                .allergies(trimToNull(allergies))
+                .vaccinationNote(trimToNull(vaccinationNote))
+                .notes(trimToNull(notes))
+                .createdAt(now)
+                .updatedAt(now)
+                .build();
+
+        return childProfileRepository.save(child);
+    }
+
+    public ChildProfile updateChild(
+            Long childId,
+            String username,
+            boolean isAdmin,
+            String fullName,
+            LocalDate dateOfBirth,
+            String gender,
+            Double weightKg,
+            boolean weightProvided,
+            String allergies,
+            String vaccinationNote,
+            String notes) {
+        ChildProfile child = childProfileRepository.findById(childId)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy hồ sơ bé ID: " + childId));
+        verifyOwnership(child, username, isAdmin, "Bạn không có quyền sửa hồ sơ bé của người khác");
+
+        validateChildInput(fullName, dateOfBirth, weightKg, false);
+
+        if (fullName != null && !fullName.isBlank()) {
+            child.setFullName(fullName.trim());
+        }
+        if (dateOfBirth != null) {
+            child.setDateOfBirth(dateOfBirth);
+        }
+        if (gender != null) {
+            child.setGender(trimToNull(gender));
+        }
+        if (weightProvided) {
+            child.setWeightKg(weightKg);
+        }
+        if (allergies != null) {
+            child.setAllergies(trimToNull(allergies));
+        }
+        if (vaccinationNote != null) {
+            child.setVaccinationNote(trimToNull(vaccinationNote));
+        }
+        if (notes != null) {
+            child.setNotes(trimToNull(notes));
+        }
+        child.setUpdatedAt(LocalDateTime.now(AppoinmentService.CLINIC_ZONE));
+        return childProfileRepository.save(child);
+    }
+
+    public void deleteChild(Long childId, String username, boolean isAdmin) {
+        ChildProfile child = childProfileRepository.findById(childId)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy hồ sơ bé ID: " + childId));
+        verifyOwnership(child, username, isAdmin, "Bạn không có quyền xóa hồ sơ bé của người khác");
+
+        List<Appoinment> linkedAppointments = appoinmentRepository.findByChildProfileId(childId);
+        if (!linkedAppointments.isEmpty()) {
+            for (Appoinment app : linkedAppointments) {
+                app.setChildProfile(null);
+            }
+            appoinmentRepository.saveAll(linkedAppointments);
+        }
+        childProfileRepository.delete(child);
+    }
+
+    private User getUserByUsername(String username) {
+        return userRepository.findByUsername(username)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy tài khoản phụ huynh: " + username));
+    }
+
+    private void verifyOwnership(ChildProfile child, String username, boolean isAdmin, String errorMsg) {
+        if (isAdmin) {
+            return;
+        }
+        User currentUser = getUserByUsername(username);
+        if (child.getParent() == null || !currentUser.getUser_id().equals(child.getParent().getUser_id())) {
+            throw new AccessDeniedException(errorMsg);
+        }
+    }
+
+    private void validateChildInput(String fullName, LocalDate dateOfBirth, Double weightKg, boolean isCreate) {
+        if (isCreate && (fullName == null || fullName.isBlank())) {
+            throw new RuntimeException("Họ tên bé không được để trống");
+        }
+        if (fullName != null && fullName.isBlank()) {
+            throw new RuntimeException("Họ tên bé không được để trống");
+        }
+        if (isCreate && dateOfBirth == null) {
+            throw new RuntimeException("Ngày sinh của bé không được để trống");
+        }
+        if (dateOfBirth != null && dateOfBirth.isAfter(LocalDate.now(AppoinmentService.CLINIC_ZONE))) {
+            throw new RuntimeException("Ngày sinh của bé không thể ở tương lai");
+        }
+        if (weightKg != null && weightKg <= 0) {
+            throw new RuntimeException("Cân nặng của bé phải lớn hơn 0");
+        }
+    }
+
+    private String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+}

@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { AlertTriangle, Clock, RefreshCw, Stethoscope, UserCheck } from 'lucide-react';
+import { AlertTriangle, Baby, Clock, RefreshCw, Stethoscope, UserCheck } from 'lucide-react';
 import AppointmentTicketCard from './AppointmentTicketCard';
 import {
   appointmentApi,
   catalogApi,
+  childApi,
   doctorApi,
   slotApi,
+  userApi,
 } from '../services/api';
 
 const RECENT_APPOINTMENTS_KEY = 'EMEDICAL_RECENT_APPOINTMENTS';
@@ -51,13 +53,24 @@ const isAllowedSpecialty = (specialty) => {
   return s === 'nội tổng quát' || s === 'nhi';
 };
 
-const getTodayISO = () => {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+const getNowVNParts = () => {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(new Date());
+  const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+  return {
+    date: `${map.year}-${map.month}-${map.day}`,
+    time: `${map.hour === '24' ? '00' : map.hour}:${map.minute}`,
+  };
 };
+
+const getTodayISO = () => getNowVNParts().date;
 
 const formatDateVN = (isoDate) => {
   if (!isoDate) return '--';
@@ -69,6 +82,25 @@ const formatDateVN = (isoDate) => {
 const formatTimeShort = (timeStr) => {
   if (!timeStr) return '--:--';
   return String(timeStr).slice(0, 5);
+};
+
+const isSlotInPast = (slotDate, startTime) => {
+  if (!slotDate) return true;
+  const now = getNowVNParts();
+  if (slotDate < now.date) return true;
+  if (slotDate > now.date) return false;
+  const shortTime = formatTimeShort(startTime);
+  return shortTime !== '--:--' && shortTime <= now.time;
+};
+
+const formatAgeLabel = (app) => {
+  if (app?.patientAge === 0 && app?.patientAgeMonths != null) {
+    return `${app.patientAgeMonths} tháng tuổi`;
+  }
+  if (app?.patientAge != null) {
+    return `${app.patientAge} tuổi`;
+  }
+  return null;
 };
 
 const matchesSpecialty = (docSpecialty, selectedSpecialty) => {
@@ -83,15 +115,23 @@ export default function UserSection({
   activeView,
   setActiveView,
   showToast,
+  currentUser = null,
+  currentRole = null,
+  preselectedChildId = null,
+  onClearPreselectedChild,
 }) {
   const isLookupView = activeView === 'patient-lookup';
   const isBookingView = !isLookupView;
+  const isParentLoggedIn = Boolean(currentUser && currentRole === 'ROLE_USER');
 
   const initialPatient = useMemo(() => loadLastPatient(), []);
 
-  // Thông tin bệnh nhân đặt lịch không cần đăng nhập
+  // Thông tin bệnh nhân đặt lịch (khách hoặc phụ huynh đã đăng nhập)
+  const [parentChildren, setParentChildren] = useState([]);
+  const [selectedChildId, setSelectedChildId] = useState('');
   const [guestName, setGuestName] = useState(initialPatient.patientName);
   const [guestAge, setGuestAge] = useState(initialPatient.patientAge);
+  const [guestAgeMonths, setGuestAgeMonths] = useState('');
   const [guestPhone, setGuestPhone] = useState(initialPatient.phone);
   const [guestEmail, setGuestEmail] = useState('');
   const [lastBookedAppointment, setLastBookedAppointment] = useState(null);
@@ -132,6 +172,56 @@ export default function UserSection({
   useEffect(() => {
     loadBookingMetadata();
   }, []);
+
+  useEffect(() => {
+    if (!isParentLoggedIn) {
+      setParentChildren([]);
+      setSelectedChildId('');
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const [childrenRes, profileRes] = await Promise.all([
+          childApi.list().catch(() => ({ data: [] })),
+          userApi.getProfile(currentUser).catch(() => ({ data: null })),
+        ]);
+        if (cancelled) return;
+        const kids = Array.isArray(childrenRes?.data) ? childrenRes.data : [];
+        setParentChildren(kids);
+        const profile = profileRes?.data;
+        if (profile?.phone && !guestPhone) {
+          setGuestPhone(profile.phone);
+        }
+        if (profile?.email && !guestEmail) {
+          setGuestEmail(profile.email);
+        }
+      } catch {
+        // Ignore non-fatal parent metadata failures
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isParentLoggedIn, currentUser]);
+
+  const applyChildSelection = (childIdVal, childrenList = parentChildren) => {
+    setSelectedChildId(childIdVal);
+    if (!childIdVal) return;
+    const child = childrenList.find((c) => String(c.id) === String(childIdVal));
+    if (child) {
+      setGuestName(child.fullName || '');
+      setGuestAge(child.ageYears != null ? String(child.ageYears) : '0');
+      setGuestAgeMonths(child.ageMonths != null ? String(child.ageMonths) : '');
+    }
+  };
+
+  useEffect(() => {
+    if (preselectedChildId && parentChildren.length > 0) {
+      applyChildSelection(String(preselectedChildId), parentChildren);
+      onClearPreselectedChild?.();
+    }
+  }, [preselectedChildId, parentChildren]);
 
   const loadBookingMetadata = async () => {
     setLoadingSlots(true);
@@ -234,9 +324,16 @@ export default function UserSection({
     const trimmedAge = String(guestAge).trim();
     const hasValidAge =
       trimmedAge !== '' && !Number.isNaN(Number(trimmedAge)) && Number(trimmedAge) >= 0 && Number(trimmedAge) <= 150;
+    const trimmedMonths = String(guestAgeMonths).trim();
+    const hasValidMonths =
+      trimmedAge === '0' &&
+      trimmedMonths !== '' &&
+      !Number.isNaN(Number(trimmedMonths)) &&
+      Number(trimmedMonths) >= 0 &&
+      Number(trimmedMonths) <= 11;
     const hasSymptoms = selectedSymptoms.length > 0 || symptomNote.trim().length > 0;
 
-    if (!hasValidAge && !hasSymptoms) {
+    if (!hasValidAge && !hasValidMonths && !hasSymptoms) {
       setSuggestion(null);
       return;
     }
@@ -247,6 +344,7 @@ export default function UserSection({
       try {
         const res = await catalogApi.suggestDepartment({
           age: hasValidAge ? Number(trimmedAge) : null,
+          ageMonths: hasValidMonths ? Number(trimmedMonths) : null,
           symptoms: selectedSymptoms,
           freeText: symptomNote.trim(),
         });
@@ -269,9 +367,9 @@ export default function UserSection({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [guestAge, selectedSymptoms, symptomNote]);
+  }, [guestAge, guestAgeMonths, selectedSymptoms, symptomNote]);
 
-  // Danh sách bác sĩ theo chuyên khoa đang chọn + số slot còn trống trong ngày
+  // Danh sách bác sĩ theo chuyên khoa đang chọn + số slot còn trống (chưa qua giờ) trong ngày
   const doctorsWithAvailability = useMemo(() => {
     const filteredDocs = doctors.filter((doc) => matchesSpecialty(doc.specialty, selectedSpecialty));
     return filteredDocs.map((doc) => {
@@ -287,7 +385,9 @@ export default function UserSection({
         })
         .sort((a, b) => String(a.startTime || '').localeCompare(String(b.startTime || '')));
 
-      const availableCount = docSlots.filter((s) => s.book !== true).length;
+      const availableCount = docSlots.filter(
+        (s) => s.book !== true && !isSlotInPast(s.workDate || s.date, s.startTime)
+      ).length;
       return {
         ...doc,
         daySlots: docSlots,
@@ -337,6 +437,14 @@ export default function UserSection({
       showToast?.('Vui lòng nhập tuổi bệnh nhân hợp lệ (từ 0 đến 150).', 'error');
       return;
     }
+    let parsedMonths = null;
+    if (parsedAge === 0 && guestAgeMonths !== '') {
+      parsedMonths = Number(guestAgeMonths);
+      if (Number.isNaN(parsedMonths) || !Number.isInteger(parsedMonths) || parsedMonths < 0 || parsedMonths > 11) {
+        showToast?.('Số tháng tuổi cho trẻ dưới 1 tuổi phải từ 0 đến 11.', 'error');
+        return;
+      }
+    }
     const digits = guestPhone.replace(/[^0-9]/g, '');
     if (digits.length < 8) {
       showToast?.('Vui lòng nhập số điện thoại hợp lệ (tối thiểu 8 chữ số).', 'error');
@@ -361,21 +469,29 @@ export default function UserSection({
         ? selectedSpecialty
         : selectedDoctorEntry?.specialty || suggestion?.suggestedDepartment || 'Nội tổng quát';
 
+    const payload = {
+      patientName: guestName.trim(),
+      patientAge: parsedAge,
+      patientAgeMonths: parsedAge === 0 ? parsedMonths : null,
+      phone: guestPhone.trim(),
+      email: guestEmail.trim() || null,
+      specialty: resolvedSpecialty,
+      doctorId: Number(selectedDoctorId),
+      date: selectedDate,
+      startTime: selectedSlotTime.split(' - ')[0],
+      slotId: Number(selectedSlotId),
+      symptoms: selectedSymptoms,
+      reason: combinedReason,
+    };
+
     setSubmitting(true);
     try {
-      const res = await appointmentApi.publicBook({
-        patientName: guestName.trim(),
-        patientAge: parsedAge,
-        phone: guestPhone.trim(),
-        email: guestEmail.trim() || null,
-        specialty: resolvedSpecialty,
-        doctorId: Number(selectedDoctorId),
-        date: selectedDate,
-        startTime: selectedSlotTime.split(' - ')[0],
-        slotId: Number(selectedSlotId),
-        symptoms: selectedSymptoms,
-        reason: combinedReason,
-      });
+      const res =
+        isParentLoggedIn && selectedChildId
+          ? await childApi.book(Number(selectedChildId), payload)
+          : isParentLoggedIn
+          ? await userApi.bookAppointment({ ...payload, username: currentUser })
+          : await appointmentApi.publicBook(payload);
 
       const bookedData = res.data || {};
       const resolvedDoctor = bookedData.doctorUsername
@@ -519,7 +635,7 @@ export default function UserSection({
         if (currentSlotId != null && String(slotId) === String(currentSlotId)) return false;
 
         const slotDate = slot.workDate || slot.date;
-        if (!slotDate || slotDate < todayIso) return false;
+        if (!slotDate || slotDate < todayIso || isSlotInPast(slotDate, slot.startTime)) return false;
 
         const docObj =
           slot.doctor ||
@@ -715,6 +831,36 @@ export default function UserSection({
           })()}
 
           <form onSubmit={handleBookAppointment}>
+            {isParentLoggedIn && (
+              <div className="inline-alert inline-alert-info" style={{ marginBottom: '16px', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Baby size={18} />
+                  <span>
+                    Đặt lịch với tài khoản phụ huynh <strong>{currentUser}</strong>
+                  </span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <label htmlFor="selectChildProfile" style={{ fontWeight: 600 }}>
+                    Chọn hồ sơ:
+                  </label>
+                  <select
+                    id="selectChildProfile"
+                    className="form-control"
+                    style={{ width: 'auto', minWidth: '220px', padding: '6px 10px' }}
+                    value={selectedChildId}
+                    onChange={(e) => applyChildSelection(e.target.value)}
+                  >
+                    <option value="">Tự nhập thông tin bệnh nhân</option>
+                    {parentChildren.map((child) => (
+                      <option key={child.id} value={child.id}>
+                        {child.fullName} ({child.ageDisplay})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
+
             <div className="form-grid-2" style={{ marginBottom: '18px' }}>
               <div className="form-field">
                 <label className="form-label" htmlFor="guestNameInput">
@@ -728,25 +874,53 @@ export default function UserSection({
                   onChange={(e) => setGuestName(e.target.value)}
                   placeholder="Nguyễn Văn A"
                   maxLength={100}
+                  readOnly={Boolean(isParentLoggedIn && selectedChildId)}
                   required
                 />
               </div>
 
               <div className="form-field">
                 <label className="form-label" htmlFor="guestAgeInput">
-                  Tuổi bệnh nhân *
+                  Tuổi bệnh nhân * (nhập 0 nếu trẻ dưới 1 tuổi)
                 </label>
-                <input
-                  id="guestAgeInput"
-                  type="number"
-                  className="form-control"
-                  value={guestAge}
-                  onChange={(e) => setGuestAge(e.target.value)}
-                  placeholder="Ví dụ: 8 hoặc 32"
-                  min={0}
-                  max={150}
-                  required
-                />
+                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                  <input
+                    id="guestAgeInput"
+                    type="number"
+                    className="form-control"
+                    value={guestAge}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setGuestAge(val);
+                      if (val !== '0') {
+                        setGuestAgeMonths('');
+                      }
+                    }}
+                    placeholder="Ví dụ: 8 hoặc 32"
+                    min={0}
+                    max={150}
+                    readOnly={Boolean(isParentLoggedIn && selectedChildId)}
+                    required
+                  />
+                  {guestAge === '0' && (
+                    <input
+                      id="guestAgeMonthsInput"
+                      type="number"
+                      className="form-control"
+                      style={{ maxWidth: '150px' }}
+                      value={guestAgeMonths}
+                      onChange={(e) => setGuestAgeMonths(e.target.value)}
+                      placeholder="Số tháng (0-11)"
+                      min={0}
+                      max={11}
+                      readOnly={Boolean(isParentLoggedIn && selectedChildId)}
+                      aria-label="Số tháng tuổi"
+                    />
+                  )}
+                </div>
+                {isParentLoggedIn && selectedChildId && (
+                  <div className="td-muted">Tuổi tự tính từ ngày sinh trong hồ sơ bé.</div>
+                )}
               </div>
 
               <div className="form-field">
@@ -1034,14 +1208,16 @@ export default function UserSection({
                     const end = formatTimeShort(slot.endTime);
                     const timeKey = `${start} - ${end}`;
                     const isBooked = slot.book === true;
-                    const isSelected = !isBooked && String(selectedSlotId) === String(slotId);
+                    const isPast = isSlotInPast(slot.workDate || slot.date, slot.startTime);
+                    const isDisabled = isBooked || isPast;
+                    const isSelected = !isDisabled && String(selectedSlotId) === String(slotId);
 
                     return (
                       <button
                         key={slotId}
                         type="button"
-                        disabled={isBooked}
-                        className={`slot-btn ${isBooked ? 'booked' : ''} ${
+                        disabled={isDisabled}
+                        className={`slot-btn ${isDisabled ? 'booked' : ''} ${
                           isSelected ? 'selected' : ''
                         }`}
                         onClick={() => {
@@ -1051,7 +1227,13 @@ export default function UserSection({
                       >
                         <span className="slot-time">{timeKey}</span>
                         <span className="slot-state">
-                          {isBooked ? 'Đã đặt' : isSelected ? 'Đang chọn' : 'Còn trống'}
+                          {isBooked
+                            ? 'Đã đặt'
+                            : isPast
+                            ? 'Đã qua giờ'
+                            : isSelected
+                            ? 'Đang chọn'
+                            : 'Còn trống'}
                         </span>
                       </button>
                     );
@@ -1188,7 +1370,12 @@ export default function UserSection({
                           <strong>#{lookupResult.appoinments_id}</strong>
                         </td>
                         <td>
-                          <div>{lookupResult.patientName || '--'}</div>
+                          <div>
+                            {lookupResult.patientName || '--'}
+                            {formatAgeLabel(lookupResult) && (
+                              <span className="td-muted"> ({formatAgeLabel(lookupResult)})</span>
+                            )}
+                          </div>
                           <div className="td-muted">{lookupResult.phone || '--'}</div>
                         </td>
                         <td>

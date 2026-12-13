@@ -56,7 +56,7 @@ export default function Navbar({
                 onClick={() => onNavigate('auth')}
               >
                 <LogIn size={16} />
-                <span>Đăng nhập (Bác sĩ / Quản trị)</span>
+                <span>Đăng nhập / Đăng ký</span>
               </button>
             </>
           ) : (
@@ -88,6 +88,13 @@ export default function Navbar({
                   </button>
                   <button
                     type="button"
+                    className={`nav-tab-btn ${currentView === 'parent-children' ? 'active' : ''}`}
+                    onClick={() => onNavigate('parent-children')}
+                  >
+                    Hồ sơ bé
+                  </button>
+                  <button
+                    type="button"
                     className={`nav-tab-btn ${currentView === 'patient-booking' ? 'active' : ''}`}
                     onClick={() => onNavigate('patient-booking')}
                   >
@@ -110,7 +117,7 @@ export default function Navbar({
                     ? `Admin · ${currentUser}`
                     : currentRole === 'ROLE_DOCTOR'
                     ? `BS. ${currentUser}`
-                    : `BN. ${currentUser}`}
+                    : `PH. ${currentUser}`}
                 </span>
               </div>
 

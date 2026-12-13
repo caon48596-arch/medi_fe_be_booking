@@ -7,6 +7,7 @@ import ClinicHomePage from './components/ClinicHomePage';
 import UserSection from './components/UserSection';
 import DoctorSection from './components/DoctorSection';
 import AdminSection from './components/AdminSection';
+import ParentChildrenSection from './components/ParentChildrenSection';
 import { userApi, doctorApi } from './services/api';
 
 function getInitialUser() {
@@ -31,6 +32,7 @@ export default function App() {
     if (initial.role === 'ROLE_DOCTOR') return 'doctor';
     return 'home';
   });
+  const [preselectedChildId, setPreselectedChildId] = useState(null);
   const [authResetSignal, setAuthResetSignal] = useState(0);
 
   const [toast, setToast] = useState(null);
@@ -66,6 +68,11 @@ export default function App() {
       setCurrentView(nextView);
       return;
     }
+    if (nextView === 'parent-children' && currentRole !== 'ROLE_USER') {
+      setCurrentView('auth');
+      setAuthResetSignal((prev) => prev + 1);
+      return;
+    }
     if (nextView === 'doctor' && currentRole !== 'ROLE_DOCTOR') {
       setCurrentView('auth');
       setAuthResetSignal((prev) => prev + 1);
@@ -96,7 +103,7 @@ export default function App() {
     } else if (normalizedRole === 'ROLE_DOCTOR') {
       setCurrentView('doctor');
     } else {
-      setCurrentView('patient-booking');
+      setCurrentView('parent-children');
     }
   };
 
@@ -112,6 +119,7 @@ export default function App() {
     } finally {
       setCurrentUser(null);
       setCurrentRole(null);
+      setPreselectedChildId(null);
       localStorage.removeItem('EMEDICAL_USER');
       localStorage.removeItem('EMEDICAL_ROLE');
       setCurrentView('home');
@@ -157,6 +165,21 @@ export default function App() {
             activeView={currentView}
             setActiveView={setCurrentView}
             showToast={showToast}
+            currentUser={currentUser}
+            currentRole={currentRole}
+            preselectedChildId={preselectedChildId}
+            onClearPreselectedChild={() => setPreselectedChildId(null)}
+          />
+        )}
+
+        {currentView === 'parent-children' && currentRole === 'ROLE_USER' && (
+          <ParentChildrenSection
+            currentUser={currentUser}
+            showToast={showToast}
+            onBookForChild={(child) => {
+              setPreselectedChildId(child.id);
+              setCurrentView('patient-booking');
+            }}
           />
         )}
 

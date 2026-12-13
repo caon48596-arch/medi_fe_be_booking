@@ -630,7 +630,12 @@ export default function AdminSection({ currentUser, showToast }) {
                           <div>
                             {app.patientName || '--'}
                             {app.patientAge != null && (
-                              <span className="td-muted"> ({app.patientAge} tuổi)</span>
+                              <span className="td-muted">
+                                {' '}
+                                ({app.patientAge === 0 && app.patientAgeMonths != null
+                                  ? `${app.patientAgeMonths} tháng tuổi`
+                                  : `${app.patientAge} tuổi`})
+                              </span>
                             )}
                           </div>
                           <div className="td-muted">{app.phone || '--'}</div>

@@ -29,6 +29,9 @@ public interface AppoinmentRepository extends JpaRepository<Appoinment, Long> {
     @Query("SELECT a FROM Appoinment a WHERE a.doctorSlot.DoctorSlot_Id = :slotId")
     List<Appoinment> findByDoctorSlotId(@Param("slotId") Long slotId);
 
+    @Query("SELECT a FROM Appoinment a WHERE a.childProfile.id = :childProfileId")
+    List<Appoinment> findByChildProfileId(@Param("childProfileId") Long childProfileId);
+
     @Query("SELECT a FROM Appoinment a WHERE a.reminderSent = false AND a.email IS NOT NULL AND a.email <> '' AND a.status IN :statuses AND a.date BETWEEN :startDate AND :endDate")
     List<Appoinment> findAppointmentsForReminder(
             @Param("statuses") List<String> statuses,

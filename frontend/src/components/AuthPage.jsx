@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { AlertCircle, ArrowLeft, Eye, EyeOff, KeyRound, Stethoscope } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Eye, EyeOff, KeyRound, Stethoscope, UserPlus } from 'lucide-react';
 import hospitalHero from '../assets/hospital-hero.jpg';
 import { HOSPITAL_NAME } from './Navbar';
-import { authApi } from '../services/api';
+import { authApi, userApi } from '../services/api';
 
 const OTP_DURATION_SECONDS = 300; // 5 phút
 
@@ -12,10 +12,20 @@ export default function AuthPage({
   showToast,
   resetSignal = 0,
 }) {
-  const [step, setStep] = useState('login'); // 'login' | 'otp'
+  const [step, setStep] = useState('login'); // 'login' | 'register' | 'otp'
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+
+  // Register parent state
+  const [regForm, setRegForm] = useState({
+    username: '',
+    fullName: '',
+    phone: '',
+    email: '',
+    password: '',
+    confirmPassword: '',
+  });
 
   // OTP state (6 digits)
   const [otpDigits, setOtpDigits] = useState(['', '', '', '', '', '']);
@@ -192,8 +202,48 @@ export default function AuthPage({
     }
   };
 
+  const handleRegisterParent = async (e) => {
+    e.preventDefault();
+    setErrorMsg('');
+    if (!regForm.username.trim() || !regForm.email.trim() || !regForm.password) {
+      setErrorMsg('Vui lòng nhập đầy đủ tên đăng nhập, email và mật khẩu.');
+      return;
+    }
+    if (regForm.password !== regForm.confirmPassword) {
+      setErrorMsg('Mật khẩu xác nhận không khớp.');
+      return;
+    }
+    setLoading(true);
+    try {
+      await userApi.register({
+        username: regForm.username.trim(),
+        fullName: regForm.fullName.trim() || regForm.username.trim(),
+        phone: regForm.phone.trim(),
+        email: regForm.email.trim(),
+        password: regForm.password,
+        confirmPassword: regForm.confirmPassword,
+      });
+      showToast?.('Đăng ký tài khoản phụ huynh thành công! Vui lòng đăng nhập.');
+      setIdentifier(regForm.username.trim());
+      setPassword('');
+      setRegForm({
+        username: '',
+        fullName: '',
+        phone: '',
+        email: '',
+        password: '',
+        confirmPassword: '',
+      });
+      setStep('login');
+    } catch (err) {
+      setErrorMsg(err.message || 'Không thể đăng ký tài khoản.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
-    <section className="home-auth-stage" aria-label="Đăng nhập Bác sĩ và Quản trị">
+    <section className="home-auth-stage" aria-label="Đăng nhập và Đăng ký">
       <img
         src={hospitalHero}
         alt={HOSPITAL_NAME}
@@ -291,16 +341,166 @@ export default function AuthPage({
                 <span>Quay lại đăng nhập</span>
               </button>
             </form>
-          ) : (
+          ) : step === 'register' ? (
             <>
+              <div className="auth-mode-tabs">
+                <button
+                  type="button"
+                  className="auth-mode-tab"
+                  onClick={() => {
+                    setStep('login');
+                    setErrorMsg('');
+                  }}
+                >
+                  Đăng nhập
+                </button>
+                <button
+                  type="button"
+                  className="auth-mode-tab active"
+                  onClick={() => setErrorMsg('')}
+                >
+                  Đăng ký phụ huynh
+                </button>
+              </div>
+
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
-                <Stethoscope size={20} color="#0284C7" />
+                <UserPlus size={20} color="#0284C7" />
                 <h1 className="auth-title" style={{ margin: 0 }}>
-                  Đăng nhập Bác sĩ / Quản trị
+                  Đăng ký Phụ huynh
                 </h1>
               </div>
               <p className="auth-subtitle">
-                Dành riêng cho nhân sự nội bộ (Bác sĩ &amp; Quản trị viên)
+                Tạo tài khoản để quản lý hồ sơ bé và đặt lịch nhanh hơn
+              </p>
+
+              {errorMsg && (
+                <div className="inline-alert inline-alert-error" style={{ marginBottom: '14px' }}>
+                  <AlertCircle size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleRegisterParent} className="form-stack">
+                <div className="form-field">
+                  <label className="form-label" htmlFor="regUsername">Tên đăng nhập *</label>
+                  <input
+                    id="regUsername"
+                    type="text"
+                    className="form-control"
+                    value={regForm.username}
+                    onChange={(e) => setRegForm({ ...regForm, username: e.target.value })}
+                    placeholder="phuhuynh_an"
+                    required
+                  />
+                </div>
+                <div className="form-field">
+                  <label className="form-label" htmlFor="regFullName">Họ tên phụ huynh *</label>
+                  <input
+                    id="regFullName"
+                    type="text"
+                    className="form-control"
+                    value={regForm.fullName}
+                    onChange={(e) => setRegForm({ ...regForm, fullName: e.target.value })}
+                    placeholder="Nguyễn Thị Lan"
+                    required
+                  />
+                </div>
+                <div className="form-grid-2">
+                  <div className="form-field">
+                    <label className="form-label" htmlFor="regPhone">Số điện thoại</label>
+                    <input
+                      id="regPhone"
+                      type="tel"
+                      className="form-control"
+                      value={regForm.phone}
+                      onChange={(e) => setRegForm({ ...regForm, phone: e.target.value })}
+                      placeholder="0912345678"
+                    />
+                  </div>
+                  <div className="form-field">
+                    <label className="form-label" htmlFor="regEmail">Email *</label>
+                    <input
+                      id="regEmail"
+                      type="email"
+                      className="form-control"
+                      value={regForm.email}
+                      onChange={(e) => setRegForm({ ...regForm, email: e.target.value })}
+                      placeholder="phuhuynh@example.com"
+                      required
+                    />
+                  </div>
+                </div>
+                <div className="form-grid-2">
+                  <div className="form-field">
+                    <label className="form-label" htmlFor="regPassword">Mật khẩu *</label>
+                    <input
+                      id="regPassword"
+                      type="password"
+                      className="form-control"
+                      value={regForm.password}
+                      onChange={(e) => setRegForm({ ...regForm, password: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div className="form-field">
+                    <label className="form-label" htmlFor="regConfirmPassword">Xác nhận mật khẩu *</label>
+                    <input
+                      id="regConfirmPassword"
+                      type="password"
+                      className="form-control"
+                      value={regForm.confirmPassword}
+                      onChange={(e) => setRegForm({ ...regForm, confirmPassword: e.target.value })}
+                      required
+                    />
+                  </div>
+                </div>
+                <button type="submit" className="btn btn-primary btn-block" disabled={loading}>
+                  {loading ? 'Đang tạo tài khoản...' : 'Tạo tài khoản phụ huynh'}
+                </button>
+              </form>
+
+              {onBack && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-block"
+                  style={{ marginTop: '12px' }}
+                  onClick={onBack}
+                >
+                  <ArrowLeft size={16} />
+                  <span>Quay lại đặt lịch không cần đăng nhập</span>
+                </button>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="auth-mode-tabs">
+                <button
+                  type="button"
+                  className="auth-mode-tab active"
+                  onClick={() => setErrorMsg('')}
+                >
+                  Đăng nhập
+                </button>
+                <button
+                  type="button"
+                  className="auth-mode-tab"
+                  onClick={() => {
+                    setStep('register');
+                    setErrorMsg('');
+                  }}
+                >
+                  Đăng ký phụ huynh
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+                <Stethoscope size={20} color="#0284C7" />
+                <h1 className="auth-title" style={{ margin: 0 }}>
+                  Đăng nhập hệ thống
+                </h1>
+              </div>
+              <p className="auth-subtitle">
+                Dành cho Phụ huynh / Bệnh nhân, Bác sĩ và Quản trị viên
               </p>
 
               {errorMsg && (
@@ -313,7 +513,7 @@ export default function AuthPage({
               <form onSubmit={handleLoginSubmit} className="form-stack">
                 <div className="form-field">
                   <label className="form-label" htmlFor="loginIdentifier">
-                    Tài khoản / Email (Bác sĩ / Admin)
+                    Tài khoản / Email
                   </label>
                   <input
                     id="loginIdentifier"

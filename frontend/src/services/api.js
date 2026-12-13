@@ -272,11 +272,27 @@ export const catalogApi = {
             payloadOrSymptoms?.age !== undefined
               ? Number(payloadOrSymptoms.age)
               : null,
+          ageMonths:
+            payloadOrSymptoms?.ageMonths !== '' &&
+            payloadOrSymptoms?.ageMonths !== null &&
+            payloadOrSymptoms?.ageMonths !== undefined
+              ? Number(payloadOrSymptoms.ageMonths)
+              : null,
           symptoms: Array.isArray(payloadOrSymptoms?.symptoms) ? payloadOrSymptoms.symptoms : [],
           freeText: payloadOrSymptoms?.freeText || '',
         };
     return createClient().post('/api/catalog/suggest-department', payload);
   },
+};
+
+// ==================== CHILD PROFILE APIs (HỒ SƠ BÉ - PHỤ HUYNH) ====================
+export const childApi = {
+  list: () => createClient().get('/api/children'),
+  get: (id) => createClient().get(`/api/children/${id}`),
+  create: (data) => createClient().post('/api/children', data),
+  update: (id, data) => createClient().put(`/api/children/${id}`, data),
+  delete: (id) => createClient().delete(`/api/children/${id}`),
+  book: (id, data) => createClient().post(`/api/children/${id}/book`, data),
 };
 
 // ==================== ADMIN APIs ====================

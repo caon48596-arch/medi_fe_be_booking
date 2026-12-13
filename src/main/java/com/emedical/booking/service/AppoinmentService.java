@@ -17,10 +17,12 @@ import com.emedical.booking.dto.AppoinmentDTO.AppoinmentRequestDTO;
 import com.emedical.booking.dto.UserDTO.BookingRequest;
 import com.emedical.booking.entity.Appoinment;
 import com.emedical.booking.entity.AppointmentStatus;
+import com.emedical.booking.entity.ChildProfile;
 import com.emedical.booking.entity.Doctor;
 import com.emedical.booking.entity.DoctorSlot;
 import com.emedical.booking.entity.User;
 import com.emedical.booking.repository.AppoinmentRepository;
+import com.emedical.booking.repository.ChildProfileRepository;
 import com.emedical.booking.repository.DoctorRepository;
 import com.emedical.booking.repository.UserRepository;
 
@@ -57,6 +59,7 @@ public class AppoinmentService {
     private final AppoinmentRepository appoinmentRepository;
     private final UserRepository userRepository;
     private final DoctorRepository doctorRepository;
+    private final ChildProfileRepository childProfileRepository;
     private final DoctorSlotsService doctorSlotsService;
     private final EmailService emailService;
 
@@ -93,14 +96,35 @@ public class AppoinmentService {
     public Appoinment bookAppointment(BookingRequest bookingRequest) {
         log.info("User {} đang đặt lịch với chuyên khoa: {}", bookingRequest.getUsername(), bookingRequest.getSpecialty());
 
-        if (bookingRequest.getPatientAge() != null
-                && (bookingRequest.getPatientAge() < 0 || bookingRequest.getPatientAge() > 150)) {
-            throw new RuntimeException("Tuổi bệnh nhân không hợp lệ (0 - 150)");
-        }
-
         User user = null;
         if (bookingRequest.getUsername() != null && !bookingRequest.getUsername().isBlank()) {
             user = userRepository.findByUsername(bookingRequest.getUsername().trim()).orElse(null);
+        }
+
+        Integer resolvedAge = bookingRequest.getPatientAge();
+        Integer resolvedAgeMonths = bookingRequest.getPatientAgeMonths();
+        ChildProfile childProfile = null;
+        String childPatientName = null;
+
+        if (bookingRequest.getChildProfileId() != null) {
+            if (user == null) {
+                throw new AccessDeniedException("Vui lòng đăng nhập tài khoản phụ huynh để đặt lịch theo hồ sơ bé");
+            }
+            childProfile = childProfileRepository.findById(bookingRequest.getChildProfileId())
+                    .orElseThrow(() -> new RuntimeException("Không tìm thấy hồ sơ bé"));
+            boolean isAdmin = "ROLE_ADMIN".equalsIgnoreCase(user.getRole());
+            if (!isAdmin && (childProfile.getParent() == null
+                    || !childProfile.getParent().getUser_id().equals(user.getUser_id()))) {
+                throw new AccessDeniedException("Bạn không có quyền đặt lịch cho hồ sơ bé của người khác");
+            }
+            resolvedAge = childProfile.getAgeYears();
+            resolvedAgeMonths = childProfile.getAgeMonths();
+            childPatientName = childProfile.getFullName();
+        }
+
+        normalizeAndValidateAge(resolvedAge, resolvedAgeMonths);
+        if (resolvedAge == null && resolvedAgeMonths != null) {
+            resolvedAge = 0;
         }
 
         LocalTime requestedStartTime = parseStartTime(bookingRequest.getStartTime());
@@ -118,6 +142,10 @@ public class AppoinmentService {
                     throw new RuntimeException("Khung giờ đã chọn không thuộc bác sĩ đã chọn");
                 }
             }
+            LocalDate slotDate = resolveSlotDate(doctorSlot);
+            if (slotDate != null) {
+                validateNotInPast(slotDate, doctorSlot.getStartTime());
+            }
         } else if (requestedDate != null && requestedStartTime != null) {
             doctorSlot = doctorSlotsService
                     .findAndOccupyMatchingSlot(bookingRequest.getSpecialty(), requestedDate, requestedStartTime)
@@ -128,10 +156,14 @@ public class AppoinmentService {
 
         Doctor doctor = resolveDoctorForBooking(bookingRequest, doctorSlot);
         validateDoctorAllowedForNewBooking(doctor);
+        validateAgeMatchesSpecialty(resolvedAge, resolvedAgeMonths, doctor);
         LocalTime startTime = resolveStartTime(bookingRequest, doctorSlot);
         LocalDate date = resolveBookingDate(bookingRequest, doctorSlot);
         validateNotInPast(date, startTime);
-        String patientName = resolvePatientName(bookingRequest, user);
+        String patientName = (childPatientName != null && (bookingRequest.getPatientName() == null
+                || bookingRequest.getPatientName().isBlank()))
+                ? childPatientName
+                : resolvePatientName(bookingRequest, user);
         String email = resolveEmail(bookingRequest, user);
         String phone = resolvePhone(bookingRequest, user);
         String resolvedReason = bookingRequest.getReason();
@@ -145,10 +177,13 @@ public class AppoinmentService {
 
         Appoinment appoinment = Appoinment.builder()
                 .user(user)
+                .childProfile(childProfile)
+                .childProfileId(childProfile != null ? childProfile.getId() : null)
                 .doctor(doctor)
                 .doctorSlot(doctorSlot)
                 .patientName(patientName)
-                .patientAge(bookingRequest.getPatientAge())
+                .patientAge(resolvedAge)
+                .patientAgeMonths(resolvedAgeMonths)
                 .patient_id(user != null ? user.getUser_id() : null)
                 .doctorUsername(doctor != null ? doctor.getUsername() : null)
                 .email(email)
@@ -166,6 +201,9 @@ public class AppoinmentService {
     public Appoinment bookGuestAppointment(BookingRequest bookingRequest) {
         if (bookingRequest == null) {
             throw new RuntimeException("Thông tin đặt lịch không hợp lệ");
+        }
+        if (bookingRequest.getChildProfileId() != null) {
+            throw new AccessDeniedException("Vui lòng đăng nhập tài khoản phụ huynh để đặt lịch theo hồ sơ bé");
         }
         if (bookingRequest.getPatientName() == null || bookingRequest.getPatientName().isBlank()) {
             throw new RuntimeException("Vui lòng nhập họ và tên bệnh nhân");
@@ -231,6 +269,10 @@ public class AppoinmentService {
 
         DoctorSlot newSlot = doctorSlotsService.occupySlot(newSlotId);
         validateDoctorAllowedForNewBooking(newSlot.getDoctor());
+        validateAgeMatchesSpecialty(
+                appointment.getPatientAge(),
+                appointment.getPatientAgeMonths(),
+                newSlot.getDoctor());
         LocalDate newSlotDate = resolveSlotDate(newSlot);
         validateNotInPast(newSlotDate, newSlot.getStartTime());
 
@@ -404,6 +446,10 @@ public class AppoinmentService {
                 && !appoinmentRequestDTO.getSlotId().equals(existingAppointment.getDoctorSlot_id())) {
             DoctorSlot newSlot = doctorSlotsService.occupySlot(appoinmentRequestDTO.getSlotId());
             validateDoctorAllowedForNewBooking(newSlot.getDoctor());
+            validateAgeMatchesSpecialty(
+                    existingAppointment.getPatientAge(),
+                    existingAppointment.getPatientAgeMonths(),
+                    newSlot.getDoctor());
             LocalDate newSlotDate = resolveSlotDate(newSlot);
             validateNotInPast(newSlotDate, newSlot.getStartTime());
             doctorSlotsService.releaseSlot(existingAppointment.getDoctorSlot());
@@ -534,14 +580,14 @@ public class AppoinmentService {
     }
 
     private LocalDate resolveBookingDate(BookingRequest request, DoctorSlot slot) {
-        if (request.getDate() != null) {
-            return request.getDate();
-        }
         if (slot != null) {
             LocalDate slotDate = resolveSlotDate(slot);
             if (slotDate != null) {
                 return slotDate;
             }
+        }
+        if (request.getDate() != null) {
+            return request.getDate();
         }
         return LocalDate.now(CLINIC_ZONE);
     }
@@ -569,6 +615,35 @@ public class AppoinmentService {
         }
     }
 
+    private void normalizeAndValidateAge(Integer age, Integer ageMonths) {
+        if (age != null && (age < 0 || age > 150)) {
+            throw new RuntimeException("Tuổi bệnh nhân không hợp lệ (0 - 150)");
+        }
+        if (ageMonths != null && (ageMonths < 0 || ageMonths > 11)) {
+            throw new RuntimeException("Số tháng tuổi không hợp lệ (0 - 11 tháng)");
+        }
+        if (age != null && age > 0 && ageMonths != null && ageMonths > 0) {
+            throw new RuntimeException("Chỉ nhập số tháng tuổi cho trẻ dưới 1 tuổi (tuổi = 0)");
+        }
+    }
+
+    private void validateAgeMatchesSpecialty(Integer patientAge, Integer patientAgeMonths, Doctor doctor) {
+        if (doctor == null || (patientAge == null && patientAgeMonths == null)) {
+            return;
+        }
+        boolean isChild = (patientAgeMonths != null && (patientAge == null || patientAge == 0))
+                || (patientAge != null && patientAge < 16);
+        String spec = doctor.getSpecialty() != null ? doctor.getSpecialty().trim().toLowerCase() : "";
+        if (isChild && !spec.equals("nhi")) {
+            throw new RuntimeException(
+                    "Bệnh nhân dưới 16 tuổi phải đặt khám tại khoa Nhi, không thể đặt bác sĩ khoa Nội tổng quát.");
+        }
+        if (!isChild && !spec.equals("nội tổng quát")) {
+            throw new RuntimeException(
+                    "Bệnh nhân từ 16 tuổi trở lên phải đặt khám tại khoa Nội tổng quát, không thể đặt bác sĩ khoa Nhi.");
+        }
+    }
+
     private void validateDoctorAllowedForNewBooking(Doctor doctor) {
         if (doctor != null && (!doctor.isActive() || !DoctorService.isAllowedSpecialty(doctor.getSpecialty()))) {
             throw new RuntimeException(
@@ -585,8 +660,8 @@ public class AppoinmentService {
         if (date.isBefore(today)) {
             throw new RuntimeException("Không thể đặt lịch hoặc chọn ngày trong quá khứ");
         }
-        if (date.isEqual(today) && startTime != null && startTime.isBefore(now)) {
-            throw new RuntimeException("Không thể đặt lịch vào khung giờ đã qua trong ngày");
+        if (date.isEqual(today) && startTime != null && !startTime.isAfter(now)) {
+            throw new RuntimeException("Không thể đặt lịch vào khung giờ đã qua trong ngày (giờ Việt Nam)");
         }
     }
 
