@@ -368,22 +368,22 @@ export default function ParentChildrenSection({ currentUser, showToast, onBookFo
                   const linkedRecord = findRecordForAppointment(app.appoinments_id);
                   return (
                     <tr key={app.appoinments_id}>
-                      <td><strong>#{app.appoinments_id}</strong></td>
-                      <td>
+                      <td data-label="Mã"><strong>#{app.appoinments_id}</strong></td>
+                      <td data-label="Bệnh nhân">
                         <div>
                           {app.patientName || '--'}
                           {ageLabel && <span className="td-muted"> ({ageLabel})</span>}
                         </div>
                         <div className="td-muted">{app.phone || '--'}</div>
                       </td>
-                      <td>{app.doctorUsername ? `BS. ${app.doctorUsername}` : '--'}</td>
-                      <td>
+                      <td data-label="Bác sĩ">{app.doctorUsername ? `BS. ${app.doctorUsername}` : '--'}</td>
+                      <td data-label="Ngày & Giờ">
                         <div>{formatDateVN(app.date)}</div>
                         <div className="td-muted">{formatTimeShort(app.startTime)}</div>
                       </td>
-                      <td>{app.reason || '--'}</td>
-                      <td>{getStatusBadge(app.status)}</td>
-                      <td style={{ textAlign: 'right' }}>
+                      <td data-label="Triệu chứng" className="symptom-cell">{app.reason || '--'}</td>
+                      <td data-label="Trạng thái">{getStatusBadge(app.status)}</td>
+                      <td className="actions-cell">
                         {linkedRecord ? (
                           <button
                             type="button"

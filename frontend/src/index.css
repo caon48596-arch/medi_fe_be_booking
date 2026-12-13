@@ -1675,12 +1675,14 @@ textarea.form-control {
   }
 
   .navbar-hospital-name {
-    font-size: 15px;
+    font-size: 14.5px;
   }
 
   .navbar-actions {
-    width: auto;
-    margin-left: auto;
+    width: 100%;
+    margin-left: 0;
+    flex-wrap: wrap;
+    justify-content: flex-start;
     gap: 6px;
   }
 
@@ -1690,8 +1692,8 @@ textarea.form-control {
 
   .nav-tab-btn {
     height: 34px;
-    padding: 0 10px;
-    font-size: 13px;
+    padding: 0 9px;
+    font-size: 12.5px;
   }
 
   .home-hero-frame {
@@ -1719,6 +1721,23 @@ textarea.form-control {
 
   .slots-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .doctor-slots-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .children-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .child-card-head {
+    flex-wrap: wrap;
+  }
+
+  .child-select-control {
+    width: 100%;
+    min-width: 0;
   }
 
   .segmented-tabs {
@@ -1778,11 +1797,58 @@ textarea.form-control {
 
   .actions-cell {
     justify-content: flex-end;
+    flex-wrap: wrap;
+    white-space: normal;
+    gap: 6px;
     padding-top: 8px !important;
   }
 
   .actions-cell::before {
     display: none;
+  }
+
+  .clean-table td {
+    word-break: break-word;
+  }
+
+  .doc-meta-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .doc-preview-sheet,
+  .doc-preview-sheet.size-a4 {
+    padding: 14px 12px;
+  }
+
+  .doc-print-footer {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 480px) {
+  .modal-backdrop {
+    padding: 10px;
+  }
+
+  .modal-box,
+  .modal-card {
+    padding: 16px 14px;
+    max-height: 92vh;
+  }
+
+  .modal-footer {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 430px) {
+  .slot-btn {
+    min-height: 54px;
+    padding: 8px 6px;
+  }
+
+  .slot-time {
+    font-size: 13px;
   }
 }
 
@@ -2246,5 +2312,62 @@ textarea.form-control {
   justify-content: flex-end;
   text-align: center;
   padding-top: 12px;
+  font-weight: 600;
+}
+
+.child-select-control {
+  width: auto;
+  min-width: 220px;
+  padding: 6px 10px;
+}
+
+.age-input-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.age-input-row > input {
+  flex: 1;
+  min-width: 120px;
+}
+
+.age-months-control {
+  max-width: 150px;
+}
+
+.doc-print-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.doc-print-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.doc-receipt-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.doc-receipt-table th,
+.doc-receipt-table td {
+  border: 1px solid var(--border);
+  padding: 9px 10px;
+  font-size: 13.5px;
+}
+
+.doc-receipt-table th {
+  background-color: var(--bg-page);
+  color: var(--text-muted);
   font-weight: 600;
 }

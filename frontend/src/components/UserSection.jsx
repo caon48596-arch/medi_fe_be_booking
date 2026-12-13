@@ -851,8 +851,7 @@ export default function UserSection({
                   </label>
                   <select
                     id="selectChildProfile"
-                    className="form-control"
-                    style={{ width: 'auto', minWidth: '220px', padding: '6px 10px' }}
+                    className="form-control child-select-control"
                     value={selectedChildId}
                     onChange={(e) => applyChildSelection(e.target.value)}
                   >
@@ -889,7 +888,7 @@ export default function UserSection({
                 <label className="form-label" htmlFor="guestAgeInput">
                   Tuổi bệnh nhân * (nhập 0 nếu trẻ dưới 1 tuổi)
                 </label>
-                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                <div className="age-input-row">
                   <input
                     id="guestAgeInput"
                     type="number"
@@ -912,8 +911,7 @@ export default function UserSection({
                     <input
                       id="guestAgeMonthsInput"
                       type="number"
-                      className="form-control"
-                      style={{ maxWidth: '150px' }}
+                      className="form-control age-months-control"
                       value={guestAgeMonths}
                       onChange={(e) => setGuestAgeMonths(e.target.value)}
                       placeholder="Số tháng (0-11)"

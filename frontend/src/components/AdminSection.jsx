@@ -504,12 +504,12 @@ export default function AdminSection({ currentUser, showToast }) {
                 <tbody>
                   {doctors.map((doc) => (
                     <tr key={doc.doctor_id}>
-                      <td>#{doc.doctor_id}</td>
-                      <td>
+                      <td data-label="ID">#{doc.doctor_id}</td>
+                      <td data-label="Tài khoản & Email">
                         <div><strong>BS. {doc.username}</strong></div>
                         <div className="td-muted">{doc.email || '--'}</div>
                       </td>
-                      <td>
+                      <td data-label="Chuyên khoa">
                         <span>{doc.specialty || '--'}</span>
                         {doc.specialty && !SPECIALTY_OPTIONS.includes(doc.specialty) && (
                           <span className="badge badge-empty" style={{ marginLeft: '6px' }}>
@@ -517,20 +517,20 @@ export default function AdminSection({ currentUser, showToast }) {
                           </span>
                         )}
                       </td>
-                      <td>
+                      <td data-label="Phòng / Giá">
                         <div>Phòng: {doc.room_number || '--'}</div>
                         <div className="td-muted">
                           {doc.price != null ? `${Number(doc.price).toLocaleString('vi-VN')} đ` : 'Liên hệ'}
                         </div>
                       </td>
-                      <td>
+                      <td data-label="Trạng thái">
                         {doc.active ? (
                           <span className="badge badge-confirmed">Đang hoạt động</span>
                         ) : (
                           <span className="badge badge-cancelled">Đã khóa</span>
                         )}
                       </td>
-                      <td style={{ textAlign: 'right' }}>
+                      <td className="actions-cell">
                         <div style={{ display: 'inline-flex', gap: '6px' }}>
                           <button
                             type="button"
@@ -625,8 +625,8 @@ export default function AdminSection({ currentUser, showToast }) {
 
                     return (
                       <tr key={app.appoinments_id}>
-                        <td><strong>#{app.appoinments_id}</strong></td>
-                        <td>
+                        <td data-label="Mã"><strong>#{app.appoinments_id}</strong></td>
+                        <td data-label="Bệnh nhân">
                           <div>
                             {app.patientName || '--'}
                             {app.patientAge != null && (
@@ -640,14 +640,14 @@ export default function AdminSection({ currentUser, showToast }) {
                           </div>
                           <div className="td-muted">{app.phone || '--'}</div>
                         </td>
-                        <td>{app.doctorUsername ? `BS. ${app.doctorUsername}` : '--'}</td>
-                        <td>
+                        <td data-label="Bác sĩ">{app.doctorUsername ? `BS. ${app.doctorUsername}` : '--'}</td>
+                        <td data-label="Ngày & Giờ">
                           <div>{formatDateVN(app.date)}</div>
                           <div className="td-muted">{formatTimeShort(app.startTime)}</div>
                         </td>
-                        <td>{app.reason || '--'}</td>
-                        <td>{getStatusBadge(app.status)}</td>
-                        <td style={{ textAlign: 'right' }}>
+                        <td data-label="Triệu chứng" className="symptom-cell">{app.reason || '--'}</td>
+                        <td data-label="Trạng thái">{getStatusBadge(app.status)}</td>
+                        <td className="actions-cell">
                           <div style={{ display: 'inline-flex', gap: '6px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                             {isPending && (
                               <button

@@ -194,7 +194,7 @@ export default function MedicalDocumentPrintModal({ record, appointment = null, 
           </button>
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginBottom: '14px' }}>
+        <div className="doc-print-toolbar">
           <div className="segmented-tabs">
             <button
               type="button"
@@ -297,7 +297,7 @@ export default function MedicalDocumentPrintModal({ record, appointment = null, 
                 <div style={{ gridColumn: '1 / -1' }}><strong>Bác sĩ:</strong> {doctorName}</div>
               </div>
 
-              <table className="clean-table">
+              <table className="doc-receipt-table">
                 <thead>
                   <tr>
                     <th>Khoản mục</th>
@@ -336,7 +336,7 @@ export default function MedicalDocumentPrintModal({ record, appointment = null, 
           )}
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '16px' }}>
+        <div className="doc-print-footer">
           <button type="button" className="btn btn-secondary" onClick={onClose}>
             Đóng
           </button>
