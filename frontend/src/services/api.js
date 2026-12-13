@@ -198,6 +198,8 @@ export const doctorApi = {
     createClient().get(`/api/doctor/${doctorId}/appointments`),
   confirmAppointment: (doctorId, appointmentId) =>
     createClient().post(`/api/doctor/${doctorId}/appointments/${appointmentId}/confirm`),
+  startExam: (doctorId, appointmentId) =>
+    createClient().post(`/api/doctor/${doctorId}/appointments/${appointmentId}/start-exam`),
   completeAppointment: (doctorId, appointmentId) =>
     createClient().post(`/api/doctor/${doctorId}/appointments/${appointmentId}/complete`),
   rejectAppointment: (doctorId, appointmentId) =>
@@ -251,6 +253,8 @@ export const medicalRecordsApi = {
   getById: (id) => createClient().get(`/api/medical-records/${id}`),
   getByAppointment: (appointmentId) =>
     createClient().get(`/api/medical-records/by-appointment/${appointmentId}`),
+  getPatientHistory: (params = {}) =>
+    createClient().get('/api/medical-records/patient-history', { params }),
   update: (data) => createClient().put('/api/medical-records/update', data),
   delete: (medicalRecordId) =>
     createClient().delete(`/api/medical-records/delete/${medicalRecordId}`),

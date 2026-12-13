@@ -1,6 +1,7 @@
 package com.emedical.booking.service;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.EnumSet;
@@ -41,15 +42,21 @@ public class AppoinmentService {
     private static final Map<AppointmentStatus, Set<AppointmentStatus>> ALLOWED_TRANSITIONS = Map.of(
             AppointmentStatus.PENDING, EnumSet.of(
                     AppointmentStatus.CONFIRMED,
+                    AppointmentStatus.IN_PROGRESS,
                     AppointmentStatus.CANCELLED,
                     AppointmentStatus.REJECTED_NO_DOCTOR_AVAILABLE,
                     AppointmentStatus.REASSIGNED_PENDING),
             AppointmentStatus.REASSIGNED_PENDING, EnumSet.of(
                     AppointmentStatus.CONFIRMED,
+                    AppointmentStatus.IN_PROGRESS,
                     AppointmentStatus.CANCELLED,
                     AppointmentStatus.REJECTED_NO_DOCTOR_AVAILABLE,
                     AppointmentStatus.REASSIGNED_PENDING),
             AppointmentStatus.CONFIRMED, EnumSet.of(
+                    AppointmentStatus.IN_PROGRESS,
+                    AppointmentStatus.COMPLETED,
+                    AppointmentStatus.CANCELLED),
+            AppointmentStatus.IN_PROGRESS, EnumSet.of(
                     AppointmentStatus.COMPLETED,
                     AppointmentStatus.CANCELLED),
             AppointmentStatus.COMPLETED, EnumSet.noneOf(AppointmentStatus.class),
@@ -419,7 +426,49 @@ public class AppoinmentService {
         if (appointment.getDoctorSlot() != null) {
             doctorSlotsService.occupySpecificSlot(appointment.getDoctorSlot());
         }
+        if (appointment.getCheckedInAt() == null) {
+            appointment.setCheckedInAt(LocalDateTime.now(CLINIC_ZONE));
+        }
         appointment.setStatus(AppointmentStatus.CONFIRMED.name());
+        return appoinmentRepository.save(appointment);
+    }
+
+    public Appoinment startExam(Long doctorId, Long appointmentId) {
+        log.info("Bác sĩ ID {} bắt đầu khám lịch hẹn ID: {}", doctorId, appointmentId);
+        if (doctorId != null && !doctorRepository.existsById(doctorId)) {
+            throw new RuntimeException("Không tìm thấy thông tin bác sĩ ID: " + doctorId);
+        }
+        Appoinment appointment = appoinmentRepository.findById(appointmentId)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy lịch hẹn ID: " + appointmentId));
+
+        if (doctorId != null && (appointment.getDoctor() == null
+                || !doctorId.equals(appointment.getDoctor().getDoctor_id()))) {
+            throw new AccessDeniedException("Lịch hẹn này không thuộc bác sĩ hiện tại");
+        }
+
+        AppointmentStatus currentStatus = parseStatus(appointment.getStatus());
+        LocalDateTime now = LocalDateTime.now(CLINIC_ZONE);
+        if (currentStatus == AppointmentStatus.IN_PROGRESS) {
+            if (appointment.getCheckedInAt() == null) {
+                appointment.setCheckedInAt(now);
+            }
+            if (appointment.getExamStartedAt() == null) {
+                appointment.setExamStartedAt(now);
+            }
+            return appoinmentRepository.save(appointment);
+        }
+
+        validateStatusTransition(currentStatus, AppointmentStatus.IN_PROGRESS);
+        if (appointment.getDoctorSlot() != null) {
+            doctorSlotsService.occupySpecificSlot(appointment.getDoctorSlot());
+        }
+        if (appointment.getCheckedInAt() == null) {
+            appointment.setCheckedInAt(now);
+        }
+        if (appointment.getExamStartedAt() == null) {
+            appointment.setExamStartedAt(now);
+        }
+        appointment.setStatus(AppointmentStatus.IN_PROGRESS.name());
         return appoinmentRepository.save(appointment);
     }
 
@@ -436,6 +485,14 @@ public class AppoinmentService {
         AppointmentStatus currentStatus = parseStatus(appointment.getStatus());
         validateStatusTransition(currentStatus, AppointmentStatus.COMPLETED);
 
+        LocalDateTime now = LocalDateTime.now(CLINIC_ZONE);
+        if (appointment.getCheckedInAt() == null) {
+            appointment.setCheckedInAt(now);
+        }
+        if (appointment.getExamStartedAt() == null) {
+            appointment.setExamStartedAt(now);
+        }
+        appointment.setCompletedAt(now);
         appointment.setStatus(AppointmentStatus.COMPLETED.name());
         doctorSlotsService.releaseSlot(appointment.getDoctorSlot());
         return appoinmentRepository.save(appointment);
@@ -458,10 +515,21 @@ public class AppoinmentService {
             AppointmentStatus targetStatus = parseStatus(appoinmentRequestDTO.getStatus());
             validateStatusTransition(currentStatus, targetStatus);
             existingAppointment.setStatus(targetStatus.name());
+            LocalDateTime now = LocalDateTime.now(CLINIC_ZONE);
             if (targetStatus == AppointmentStatus.COMPLETED || targetStatus == AppointmentStatus.CANCELLED) {
+                if (targetStatus == AppointmentStatus.COMPLETED) {
+                    if (existingAppointment.getCheckedInAt() == null) existingAppointment.setCheckedInAt(now);
+                    if (existingAppointment.getExamStartedAt() == null) existingAppointment.setExamStartedAt(now);
+                    existingAppointment.setCompletedAt(now);
+                }
                 doctorSlotsService.releaseSlot(existingAppointment.getDoctorSlot());
-            } else if (targetStatus == AppointmentStatus.CONFIRMED && existingAppointment.getDoctorSlot() != null) {
+            } else if ((targetStatus == AppointmentStatus.CONFIRMED || targetStatus == AppointmentStatus.IN_PROGRESS)
+                    && existingAppointment.getDoctorSlot() != null) {
                 doctorSlotsService.occupySpecificSlot(existingAppointment.getDoctorSlot());
+                if (existingAppointment.getCheckedInAt() == null) existingAppointment.setCheckedInAt(now);
+                if (targetStatus == AppointmentStatus.IN_PROGRESS && existingAppointment.getExamStartedAt() == null) {
+                    existingAppointment.setExamStartedAt(now);
+                }
             }
         }
         if (appoinmentRequestDTO.getWorkDate() != null) {

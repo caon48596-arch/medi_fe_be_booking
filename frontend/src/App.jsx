@@ -1,6 +1,7 @@
 import React, { useState, useRef } from 'react';
 import { AlertCircle, CheckCircle2 } from 'lucide-react';
 import Navbar from './components/Navbar';
+import MobileBottomNav from './components/MobileBottomNav';
 import Footer from './components/Footer';
 import AuthPage from './components/AuthPage';
 import ClinicHomePage from './components/ClinicHomePage';
@@ -34,6 +35,11 @@ export default function App() {
   });
   const [preselectedChildId, setPreselectedChildId] = useState(null);
   const [authResetSignal, setAuthResetSignal] = useState(0);
+
+  // Mobile Bottom Nav coordination state
+  const [doctorMobileTab, setDoctorMobileTab] = useState('queue'); // 'queue' | 'exam' | 'rx' | 'slots'
+  const [doctorHistorySignal, setDoctorHistorySignal] = useState(0);
+  const [adminActiveTab, setAdminActiveTab] = useState('overview'); // 'overview' | 'appointments' | 'doctors' | 'patients' | 'catalog'
 
   const [toast, setToast] = useState(null);
   const toastTimerRef = useRef(null);
@@ -86,6 +92,20 @@ export default function App() {
     setCurrentView(nextView);
   };
 
+  const handleDoctorMobileTab = (tab) => {
+    setCurrentView('doctor');
+    if (tab === 'history') {
+      setDoctorHistorySignal((prev) => prev + 1);
+      return;
+    }
+    setDoctorMobileTab(tab);
+  };
+
+  const handleAdminTabChange = (tab) => {
+    setCurrentView('admin');
+    setAdminActiveTab(tab);
+  };
+
   const handleLoginSuccess = (username, role) => {
     const normalizedRole =
       role === 'ROLE_ADMIN'
@@ -99,8 +119,10 @@ export default function App() {
     localStorage.setItem('EMEDICAL_ROLE', normalizedRole);
 
     if (normalizedRole === 'ROLE_ADMIN') {
+      setAdminActiveTab('overview');
       setCurrentView('admin');
     } else if (normalizedRole === 'ROLE_DOCTOR') {
+      setDoctorMobileTab('queue');
       setCurrentView('doctor');
     } else {
       setCurrentView('parent-children');
@@ -138,10 +160,14 @@ export default function App() {
         currentUser={currentUser}
         currentRole={currentRole}
         onLogout={handleLogout}
+        doctorMobileTab={doctorMobileTab}
+        adminActiveTab={adminActiveTab}
       />
 
       <main
-        className={`main-content ${isHomeAuthView ? 'main-content--home-auth' : ''}`}
+        className={`main-content ${isHomeAuthView ? 'main-content--home-auth' : ''} ${
+          currentView === 'doctor' ? 'main-content--his' : ''
+        }`}
       >
         {isHomeAuthView && (
           <AuthPage
@@ -187,6 +213,9 @@ export default function App() {
           <DoctorSection
             currentUser={currentUser}
             showToast={showToast}
+            mobileTab={doctorMobileTab}
+            onMobileTabChange={setDoctorMobileTab}
+            historySignal={doctorHistorySignal}
           />
         )}
 
@@ -194,11 +223,24 @@ export default function App() {
           <AdminSection
             currentUser={currentUser}
             showToast={showToast}
+            activeTab={adminActiveTab}
+            onTabChange={setAdminActiveTab}
           />
         )}
       </main>
 
       <Footer />
+
+      <MobileBottomNav
+        currentView={currentView}
+        currentUser={currentUser}
+        currentRole={currentRole}
+        onNavigate={handleNavigate}
+        doctorMobileTab={doctorMobileTab}
+        onDoctorMobileTab={handleDoctorMobileTab}
+        adminActiveTab={adminActiveTab}
+        onAdminTabChange={handleAdminTabChange}
+      />
 
       {toast && (
         <div className="toast" role="status" aria-live="polite">

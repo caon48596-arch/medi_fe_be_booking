@@ -162,6 +162,16 @@ public class DoctorController {
         return ResponseEntity.ok(new ResponseDTO<>(true, "Xác nhận lịch khám thành công", appointment));
     }
 
+    @PostMapping("/{doctorId}/appointments/{appointmentId}/start-exam")
+    public ResponseEntity<ResponseDTO<Appoinment>> startExam(
+            @PathVariable Long doctorId,
+            @PathVariable Long appointmentId,
+            Authentication authentication) {
+        verifyDoctorAccess(doctorId, authentication);
+        Appoinment appointment = appoinmentService.startExam(doctorId, appointmentId);
+        return ResponseEntity.ok(new ResponseDTO<>(true, "Đã tiếp nhận và bắt đầu khám bệnh nhân", appointment));
+    }
+
     @PostMapping("/{doctorId}/appointments/{appointmentId}/complete")
     public ResponseEntity<ResponseDTO<Appoinment>> completeAppointment(
             @PathVariable Long doctorId,

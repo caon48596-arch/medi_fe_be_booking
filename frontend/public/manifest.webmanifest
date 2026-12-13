@@ -1,0 +1,25 @@
+{
+  "name": "Phòng khám An Tâm",
+  "short_name": "An Tâm",
+  "description": "Hệ thống đặt lịch khám bệnh, hồ sơ sức khỏe và bàn khám ngoại trú Phòng khám Đa khoa An Tâm",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#0284C7",
+  "background_color": "#F8FAFC",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

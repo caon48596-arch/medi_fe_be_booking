@@ -12,8 +12,10 @@ Cập nhật lần cuối: 2026-12-13
 | **Phần 3B** | Đăng ký/đăng nhập phụ huynh, hồ sơ bé (ngày sinh tự tính tuổi theo ngày khám), phân quyền 403 chặt chẽ & tối ưu OTP UI | Hoàn tất | `97d41e6`, `034bc25` |
 | **Phần 4** | Khám lâm sàng gắn 1-1 lịch hẹn, đối chiếu dị ứng theo tên thuốc (bỏ qua cụm "không/không có/chưa rõ", không so lời dặn), lưu xác nhận override khi tạo/sửa đơn, ngày tái khám, phí khám/thuốc, in Đơn thuốc & Phiếu thu A4/A5 | Hoàn tất | `731aac6` |
 | **Phần 5** | Tối ưu giao diện điện thoại (360–430px) cho menu, đặt lịch, chọn giờ, hồ sơ bé, bảng lịch hẹn, form khám/modal và in đơn; chạy toàn bộ test & build | Hoàn tất | `ea50139` |
-| **Lịch tiêm & Phần 3C** | Lịch tiêm chủng của bé (nhập tay theo quyền Phụ huynh/Bác sĩ/Admin, không tự bịa lịch); bệnh nhân người lớn ghi huyết áp & đường huyết; bác sĩ chỉ xem bệnh nhân có lịch hẹn (`403` nếu trái phép); hiển thị ngày tái khám & scheduler gửi email nhắc tái khám không trùng lặp | Hoàn tất | *(commit hiện tại)* |
-| **Tài liệu** | Cập nhật `README.md` và `PROGRESS.md` | Hoàn tất | `b4180ac`, *(commit hiện tại)* |
+| **Lịch tiêm & Phần 3C** | Lịch tiêm chủng của bé (nhập tay theo quyền Phụ huynh/Bác sĩ/Admin, không tự bịa lịch); bệnh nhân người lớn ghi huyết áp & đường huyết; bác sĩ chỉ xem bệnh nhân có lịch hẹn (`403` nếu trái phép); hiển thị ngày tái khám & scheduler gửi email nhắc tái khám không trùng lặp | Hoàn tất | `58a702d` |
+| **Tài liệu** | Cập nhật `README.md` và `PROGRESS.md` | Hoàn tất | `b4180ac`, `58a702d` |
+| **Bàn khám HIS Bác sĩ** | Nâng cấp giao diện bàn khám ngoại trú 1 màn hình (Split-View hàng đợi + Khối A/B/C/D/E), trạng thái `IN_PROGRESS` & 3 mốc thời gian, sinh hiệu, ICD/CLS, bảng kê liệu trình thuốc Sáng/Trưa/Chiều/Tối, Modal Lịch sử khám & Dùng toa cũ (`GET /api/medical-records/patient-history`), bản in A5/A4 nâng cấp | Hoàn tất (chờ user test tay & xác nhận commit) | *(chưa commit)* |
+| **Dual Web HIS + Mobile PWA** | Cấu hình PWA (`manifest.webmanifest`, icon 192/512, safe-area), điều hướng kép (`Navbar` + `MobileBottomNav` theo vai trò), nút gạt mật độ `Gọn (HIS) | Thoáng` cho Bác sĩ & Admin (`localStorage`), sub-tab 3 bước bàn khám trên mobile (`< 768px`), tab `Tổng quan` & `Bệnh nhân` cho Admin, full-screen sheet & `font-size >= 16px` chống zoom iOS | Hoàn tất (chờ user test tay & xác nhận commit) | *(chưa commit)* |
 
 ## Phạm vi giữ nguyên (chưa thực hiện theo yêu cầu)
 
@@ -31,4 +33,4 @@ Cập nhật lần cuối: 2026-12-13
 2. **Build trọn gói (`npm run build`):**
    - Vite build frontend sạch vào `src/main/resources/static` và đóng gói `target/booking-0.0.1-SNAPSHOT.jar` thành công.
 3. **Toàn bộ bộ test Maven (`.\mvnw.cmd test` trên H2):**
-   - Bao gồm tất cả test cũ và `VaccinationAndAdultHealthPart3CTest` (kể cả kiểm tra `403` và gửi mail nhắc tái khám không trùng lặp).
+   - **39/39 test pass** (`0 failures, 0 errors, 0 skipped`), bao gồm `DoctorHisWorkbenchTest` (bắt đầu khám `IN_PROGRESS`, lưu nháp/hoàn tất kèm sinh hiệu, ICD-10, CLS, đơn thuốc cấu trúc Sáng/Trưa/Chiều/Tối, cảnh báo dị ứng & override, đồng bộ sinh hiệu, lọc lịch sử khám `from/to` + `department` và chống IDOR `403`).

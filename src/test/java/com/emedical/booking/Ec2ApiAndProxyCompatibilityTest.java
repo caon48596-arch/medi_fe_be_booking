@@ -21,9 +21,11 @@ import org.springframework.test.web.servlet.MvcResult;
 
 import com.emedical.booking.repository.AppoinmentRepository;
 import com.emedical.booking.repository.ChildProfileRepository;
+import com.emedical.booking.repository.ChildVaccinationRepository;
 import com.emedical.booking.repository.DoctorRepository;
 import com.emedical.booking.repository.DoctorSlotRepository;
 import com.emedical.booking.repository.Medical_recordsRepository;
+import com.emedical.booking.repository.PatientHealthMetricRepository;
 import com.emedical.booking.repository.UserRepository;
 import com.emedical.booking.service.AppoinmentService;
 import com.emedical.booking.service.DoctorService;
@@ -55,6 +57,12 @@ class Ec2ApiAndProxyCompatibilityTest {
     private ChildProfileRepository childProfileRepository;
 
     @Autowired
+    private ChildVaccinationRepository childVaccinationRepository;
+
+    @Autowired
+    private PatientHealthMetricRepository patientHealthMetricRepository;
+
+    @Autowired
     private UserRepository userRepository;
 
     @Autowired
@@ -74,7 +82,9 @@ class Ec2ApiAndProxyCompatibilityTest {
         otpService.clearRateLimits();
         medicalRecordsRepository.deleteAll();
         appoinmentRepository.deleteAll();
+        childVaccinationRepository.deleteAll();
         childProfileRepository.deleteAll();
+        patientHealthMetricRepository.deleteAll();
         doctorSlotRepository.deleteAll();
         userRepository.deleteAll();
         doctorRepository.deleteAll();

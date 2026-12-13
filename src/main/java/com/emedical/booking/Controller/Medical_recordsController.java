@@ -1,7 +1,9 @@
 package com.emedical.booking.Controller;
 
+import java.time.LocalDate;
 import java.util.List;
 
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
@@ -82,6 +84,29 @@ public class Medical_recordsController {
                 isAdmin(authentication),
                 hasRole(authentication, "ROLE_DOCTOR"));
         return ResponseEntity.ok(new ResponseDTO<>(true, "Lấy phiếu khám theo lịch hẹn thành công", record));
+    }
+
+    @GetMapping("/patient-history")
+    public ResponseEntity<ResponseDTO<List<Medical_records>>> getPatientHistory(
+            @RequestParam(required = false) Long appointmentId,
+            @RequestParam(required = false) Long patientId,
+            @RequestParam(required = false) Long childProfileId,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(required = false) String department,
+            Authentication authentication) {
+        requireAuthenticated(authentication);
+        List<Medical_records> history = medical_recordsService.getPatientHistory(
+                appointmentId,
+                patientId,
+                childProfileId,
+                from,
+                to,
+                department,
+                authentication.getName(),
+                isAdmin(authentication),
+                hasRole(authentication, "ROLE_DOCTOR"));
+        return ResponseEntity.ok(new ResponseDTO<>(true, "Lấy lịch sử khám bệnh nhân thành công", history));
     }
 
     @RequestMapping(value = {"/read", "/list"}, method = { RequestMethod.POST, RequestMethod.GET })

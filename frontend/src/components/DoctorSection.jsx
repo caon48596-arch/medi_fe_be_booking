@@ -1,20 +1,56 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Activity, AlertTriangle, Check, Lock, Plus, Printer, RefreshCw, Syringe, X } from 'lucide-react';
-import ChildVaccinationModal from './ChildVaccinationModal';
+import {
+  Activity,
+  AlertTriangle,
+  Baby,
+  Calendar,
+  Check,
+  CheckCircle2,
+  Clock,
+  Eraser,
+  FilePlus2,
+  History,
+  Lock,
+  Plus,
+  Printer,
+  RefreshCw,
+  Save,
+  Search,
+  Stethoscope,
+  Syringe,
+  Trash2,
+  X,
+} from 'lucide-react';
 import MedicalDocumentPrintModal from './MedicalDocumentPrintModal';
+import PatientHistoryModal, { parsePrescriptionItems } from './PatientHistoryModal';
 import {
   doctorApi,
   slotApi,
   appointmentApi,
   medicalRecordsApi,
   healthMetricsApi,
+  catalogApi,
+  childApi,
 } from '../services/api';
 
-const getTodayISO = () => {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
+const getTodayVN = () => {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
+  const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+  return `${map.year}-${map.month}-${map.day}`;
+};
+
+const addDaysToISO = (isoDate, days) => {
+  const base = isoDate ? new Date(`${isoDate}T00:00:00`) : new Date();
+  if (Number.isNaN(base.getTime())) return '';
+  base.setDate(base.getDate() + days);
+  const y = base.getFullYear();
+  const m = String(base.getMonth() + 1).padStart(2, '0');
+  const d = String(base.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
 };
 
@@ -28,6 +64,16 @@ const formatDateVN = (isoDate) => {
 const formatTimeShort = (timeStr) => {
   if (!timeStr) return '--:--';
   return String(timeStr).slice(0, 5);
+};
+
+const formatDateTimeShort = (dtStr) => {
+  if (!dtStr) return 'Chưa ghi nhận';
+  const str = String(dtStr);
+  if (str.includes('T')) {
+    const [d, t] = str.split('T');
+    return `${t.slice(0, 5)} (${formatDateVN(d)})`;
+  }
+  return str.slice(0, 16);
 };
 
 const isTerminalOrInactiveStatus = (status) =>
@@ -83,9 +129,22 @@ const containsWholePhrase = (text, phrase) => {
   return false;
 };
 
-const detectAllergyConflicts = (allergies, prescription) => {
-  if (!allergies || !prescription) return [];
-  const normPrescription = String(prescription)
+const hasRealAllergies = (allergies) => {
+  if (!allergies || !String(allergies).trim()) return false;
+  return String(allergies)
+    .split(/[,;/\n|]+/)
+    .some((raw) => {
+      const clean = stripAccentsAndLower(raw)
+        .replace(/^(di ung thuoc|di ung khang sinh|di ung voi|di ung)\s+/, '')
+        .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')
+        .trim();
+      return clean.length >= 2 && !NON_ALLERGY_TOKENS.has(clean);
+    });
+};
+
+const detectAllergyConflicts = (allergies, prescriptionText) => {
+  if (!allergies || !prescriptionText) return [];
+  const normPrescription = String(prescriptionText)
     .split(/\r?\n/)
     .map((line) => stripAccentsAndLower(line.split(/\s+-\s+|\s+\|\s+|\t|\s*[–—]\s+|:\s+/)[0]))
     .filter(Boolean)
@@ -113,59 +172,246 @@ const formatPatientAge = (app) => {
   if (app?.patientAge === 0 && app?.patientAgeMonths != null) {
     return `${app.patientAgeMonths} tháng tuổi`;
   }
+  if (app?.patientAge === 1 && app?.patientAgeMonths != null) {
+    return `${12 + Number(app.patientAgeMonths)} tháng tuổi`;
+  }
   if (app?.patientAge != null) {
     return `${app.patientAge} tuổi`;
   }
   return '--';
 };
 
-export default function DoctorSection({ currentUser, showToast }) {
+const UNIT_OPTIONS = ['Viên', 'Gói', 'Chai', 'Lọ', 'Ống', 'Tuýp', 'Xịt'];
+const USAGE_SUGGESTIONS = [
+  'Uống sau ăn',
+  'Uống trước ăn 30 phút',
+  'Uống khi sốt > 38.5°C',
+  'Nhỏ mũi',
+  'Bôi ngoài da',
+  'Uống nhiều nước',
+];
+const CLS_PRESETS = [
+  'Xét nghiệm máu (CTM)',
+  'Đường huyết / HbA1c',
+  'Tổng phân tích nước tiểu',
+  'Siêu âm',
+  'Điện tim (ECG)',
+  'X-quang',
+];
+
+const createEmptyRxRow = (days = 5) => ({
+  id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+  drugName: '',
+  unit: 'Viên',
+  days: String(days),
+  morning: '',
+  noon: '',
+  afternoon: '',
+  evening: '',
+  totalQty: '',
+  manualTotal: false,
+  usage: 'Uống sau ăn',
+});
+
+const computeRowTotal = (row) => {
+  const sumPerDay =
+    (Number(row.morning) || 0) +
+    (Number(row.noon) || 0) +
+    (Number(row.afternoon) || 0) +
+    (Number(row.evening) || 0);
+  const days = Number(row.days) || 0;
+  if (sumPerDay <= 0 || days <= 0) return '';
+  const total = Math.round(sumPerDay * days * 100) / 100;
+  return String(total);
+};
+
+const buildPrescriptionTextSummary = (rows, fallbackText = '') => {
+  const validRows = (rows || []).filter((r) => r.drugName && r.drugName.trim());
+  if (validRows.length === 0) return fallbackText || '';
+  return validRows
+    .map((r) => {
+      const doses = [
+        r.morning ? `Sáng ${r.morning}` : null,
+        r.noon ? `Trưa ${r.noon}` : null,
+        r.afternoon ? `Chiều ${r.afternoon}` : null,
+        r.evening ? `Tối ${r.evening}` : null,
+      ]
+        .filter(Boolean)
+        .join(', ');
+      const qtyPart = r.totalQty ? `${r.totalQty} ${r.unit || 'Viên'}` : r.unit || 'Viên';
+      const detailParts = [
+        doses || null,
+        r.days ? `${r.days} ngày` : null,
+        `SL: ${qtyPart}`,
+        r.usage ? r.usage.trim() : null,
+      ].filter(Boolean);
+      return `${r.drugName.trim()} - ${detailParts.join(' | ')}`;
+    })
+    .join('\n');
+};
+
+const parseLegacyOrStructuredCls = (raw) => {
+  if (!raw) return { selected: [], note: '' };
+  const lines = String(raw).split(/\r?\n/);
+  const selected = [];
+  const otherLines = [];
+  lines.forEach((line) => {
+    const trimmed = line.replace(/^-\s*/, '').trim();
+    if (!trimmed) return;
+    if (CLS_PRESETS.includes(trimmed)) {
+      selected.push(trimmed);
+    } else {
+      otherLines.push(trimmed);
+    }
+  });
+  return { selected, note: otherLines.join('\n') };
+};
+
+const createEmptyExamState = (app = null, existing = null, doctorInfo = null) => {
+  const clsParsed = parseLegacyOrStructuredCls(existing?.paraclinicalOrders);
+  const parsedItems = parsePrescriptionItems(existing?.prescriptionItemsJson);
+  const rxItems =
+    parsedItems.length > 0
+      ? parsedItems.map((it, idx) => ({
+          id: `loaded_${idx}_${Date.now()}`,
+          drugName: it.drugName || '',
+          unit: it.unit || 'Viên',
+          days: it.days != null ? String(it.days) : '5',
+          morning: it.morning != null && it.morning !== 0 ? String(it.morning) : '',
+          noon: it.noon != null && it.noon !== 0 ? String(it.noon) : '',
+          afternoon: it.afternoon != null && it.afternoon !== 0 ? String(it.afternoon) : '',
+          evening: it.evening != null && it.evening !== 0 ? String(it.evening) : '',
+          totalQty: it.totalQty != null ? String(it.totalQty) : '',
+          manualTotal: true,
+          usage: it.usage || 'Uống sau ăn',
+        }))
+      : [createEmptyRxRow(5)];
+
+  return {
+    medical_recordId: existing ? existing.medical_id || existing.medical_recordId : null,
+    recordStatus: existing?.recordStatus || 'FINAL',
+    reason: existing?.reason ?? app?.reason ?? '',
+    diagnosis: existing?.diagnosis || '',
+    icdCode: existing?.icdCode || '',
+    secondaryDiagnosis: existing?.secondaryDiagnosis || '',
+    clinicalNotes: existing?.clinicalNotes || '',
+    clsSelected: clsParsed.selected,
+    clsNote: clsParsed.note,
+    vitalBpSystolic: existing?.vitalBpSystolic != null ? String(existing.vitalBpSystolic) : '',
+    vitalBpDiastolic: existing?.vitalBpDiastolic != null ? String(existing.vitalBpDiastolic) : '',
+    vitalHeartRate: existing?.vitalHeartRate != null ? String(existing.vitalHeartRate) : '',
+    vitalTemperature: existing?.vitalTemperature != null ? String(existing.vitalTemperature) : '',
+    vitalBloodSugar: existing?.vitalBloodSugar != null ? String(existing.vitalBloodSugar) : '',
+    vitalBloodSugarUnit: existing?.vitalBloodSugarUnit || 'mg/dL',
+    patientWeightKg:
+      existing?.patientWeightKg != null
+        ? String(existing.patientWeightKg)
+        : app?.patientWeightKg != null
+        ? String(app.patientWeightKg)
+        : '',
+    vitalHeightCm: existing?.vitalHeightCm != null ? String(existing.vitalHeightCm) : '',
+    prescriptionSource: existing?.prescriptionSource || 'Toa mua tại quầy',
+    prescriptionItems: rxItems,
+    legacyPrescriptionText: parsedItems.length === 0 ? existing?.prescription || '' : '',
+    treatment: existing?.treatment || '',
+    note: existing?.note || '',
+    disposition: existing?.disposition || (existing?.followUpDate ? 'Hẹn tái khám' : 'Cấp toa cho về'),
+    followUpDate: existing?.followUpDate || '',
+    followUpNote: existing?.followUpNote || '',
+    examFee: existing?.examFee != null ? String(existing.examFee) : '',
+    medicineFee: existing?.medicineFee != null ? String(existing.medicineFee) : '',
+    confirmAllergyOverride: Boolean(existing?.allergyWarningConfirmed),
+    departmentName: existing?.departmentName || doctorInfo?.specialty || '',
+  };
+};
+
+export default function DoctorSection({
+  currentUser,
+  showToast,
+  mobileTab = 'queue',
+  onMobileTabChange,
+  historySignal = 0,
+}) {
   const [doctorInfo, setDoctorInfo] = useState(null);
   const [doctorId, setDoctorId] = useState('');
-  const [selectedDate, setSelectedDate] = useState(getTodayISO);
-  const [patientScope, setPatientScope] = useState('day'); // 'day' | 'all'
+  const [workspaceTab, setWorkspaceTab] = useState('workbench'); // 'workbench' | 'slots'
+  const [density, setDensity] = useState(() => {
+    const saved = localStorage.getItem('EMEDICAL_UI_DENSITY');
+    return saved === 'compact' ? 'compact' : 'comfortable';
+  });
+
+  // Queue & Filters (Left column)
+  const [selectedDate, setSelectedDate] = useState(getTodayVN);
+  const [queueDeptFilter, setQueueDeptFilter] = useState('ALL');
+  const [queueSearch, setQueueSearch] = useState('');
+  const [queueStatusFilter, setQueueStatusFilter] = useState('ALL'); // 'ALL' | 'WAITING' | 'IN_PROGRESS' | 'COMPLETED'
 
   const [slots, setSlots] = useState([]);
   const [appointments, setAppointments] = useState([]);
   const [medicalRecords, setMedicalRecords] = useState([]);
+  const [catalogTree, setCatalogTree] = useState(null);
   const [loading, setLoading] = useState(false);
   const [busyAppointmentId, setBusyAppointmentId] = useState(null);
 
-  // Modal thêm nhanh khung giờ (mặc định mỗi slot cách 1 tiếng = 60 phút)
+  // Selected patient & active exam form (Right column)
+  const [selectedAppId, setSelectedAppId] = useState(null);
+  const [examForm, setExamForm] = useState(() => createEmptyExamState());
+  const [isDirty, setIsDirty] = useState(false);
+  const [savingExam, setSavingExam] = useState(false);
+  const [historyCount, setHistoryCount] = useState(0);
+
+  // Modals & Drawers
+  const [showHistoryModal, setShowHistoryModal] = useState(false);
+  const [printContext, setPrintContext] = useState(null);
+  const [patientMetricsModal, setPatientMetricsModal] = useState(null);
+  const [childDrawer, setChildDrawer] = useState(null);
+  const [newVacForm, setNewVacForm] = useState({
+    vaccineName: '',
+    doseNumber: '',
+    scheduledDate: '',
+    administeredDate: '',
+    status: 'PLANNED',
+    notes: '',
+  });
+  const [savingVac, setSavingVac] = useState(false);
+
+  // Slot Management Modal
   const [showAddSlotModal, setShowAddSlotModal] = useState(false);
   const [addSlotForm, setAddSlotForm] = useState({
-    workdate: getTodayISO(),
+    workdate: getTodayVN(),
     startShift: '08:00',
     endShift: '17:00',
     durationMinutes: 60,
   });
   const [savingSlot, setSavingSlot] = useState(false);
 
-  // Modal lập phiếu khám
-  const [examTarget, setExamTarget] = useState(null);
-  const [examForm, setExamForm] = useState({
-    medical_recordId: null,
-    diagnosis: '',
-    prescription: '',
-    note: '',
-    followUpDate: '',
-    examFee: '',
-    medicineFee: '',
-    confirmAllergyOverride: false,
-  });
-  const [savingExam, setSavingExam] = useState(false);
-  const [printContext, setPrintContext] = useState(null);
-  const [vaccinationChild, setVaccinationChild] = useState(null);
-  const [patientMetricsModal, setPatientMetricsModal] = useState(null);
+  useEffect(() => {
+    if (mobileTab === 'slots') {
+      setWorkspaceTab('slots');
+    } else {
+      setWorkspaceTab('workbench');
+    }
+  }, [mobileTab]);
 
-  const liveAllergyConflicts = useMemo(
-    () => detectAllergyConflicts(examTarget?.patientAllergies, examForm.prescription),
-    [examTarget, examForm.prescription]
-  );
+  useEffect(() => {
+    if (historySignal > 0) {
+      if (selectedApp) {
+        setShowHistoryModal(true);
+      } else {
+        showToast?.('Vui lòng chọn bệnh nhân trong hàng đợi trước để xem lịch sử.', 'error');
+      }
+    }
+  }, [historySignal]);
+
+  const handleToggleDensity = (nextDensity) => {
+    setDensity(nextDensity);
+    localStorage.setItem('EMEDICAL_UI_DENSITY', nextDensity);
+  };
 
   useEffect(() => {
     if (currentUser) {
       resolveDoctor();
+      loadCatalog();
     }
   }, [currentUser]);
 
@@ -174,6 +420,15 @@ export default function DoctorSection({ currentUser, showToast }) {
       loadAllDoctorData(doctorId);
     }
   }, [doctorId]);
+
+  const loadCatalog = async () => {
+    try {
+      const res = await catalogApi.getTree();
+      setCatalogTree(res.data || null);
+    } catch {
+      setCatalogTree(null);
+    }
+  };
 
   const resolveDoctor = async () => {
     try {
@@ -184,7 +439,7 @@ export default function DoctorSection({ currentUser, showToast }) {
         return;
       }
     } catch {
-      // Fallback sang danh sách bác sĩ công khai nếu cần
+      // fallback
     }
     try {
       const res = await doctorApi.getAll();
@@ -195,9 +450,6 @@ export default function DoctorSection({ currentUser, showToast }) {
       if (matched) {
         setDoctorInfo(matched);
         setDoctorId(String(matched.doctor_id));
-      } else {
-        setDoctorInfo(null);
-        setDoctorId('');
       }
     } catch (err) {
       showToast?.(err.message || 'Không thể tải thông tin bác sĩ.', 'error');
@@ -212,9 +464,19 @@ export default function DoctorSection({ currentUser, showToast }) {
         doctorApi.getAppointments(Number(targetDocId)),
         medicalRecordsApi.read(),
       ]);
+      const appList = Array.isArray(appsRes.data) ? appsRes.data : [];
+      const recList = Array.isArray(recsRes.data) ? recsRes.data : [];
       setSlots(Array.isArray(slotsRes.data) ? slotsRes.data : []);
-      setAppointments(Array.isArray(appsRes.data) ? appsRes.data : []);
-      setMedicalRecords(Array.isArray(recsRes.data) ? recsRes.data : []);
+      setAppointments(appList);
+      setMedicalRecords(recList);
+
+      // Sync selected appointment if already selected
+      setSelectedAppId((prevId) => {
+        if (prevId && appList.some((a) => a.appoinments_id === prevId)) {
+          return prevId;
+        }
+        return prevId;
+      });
     } catch (err) {
       showToast?.(err.message || 'Không thể tải dữ liệu ca khám.', 'error');
     } finally {
@@ -222,26 +484,632 @@ export default function DoctorSection({ currentUser, showToast }) {
     }
   };
 
-  const daySlots = useMemo(() => {
-    return slots
-      .filter((s) => (s.workDate || s.date) === selectedDate)
-      .sort((a, b) => String(a.startTime || '').localeCompare(String(b.startTime || '')));
-  }, [slots, selectedDate]);
+  const findExistingRecord = (app) => {
+    if (!medicalRecords.length || app?.appoinments_id == null) return null;
+    return (
+      medicalRecords.find(
+        (rec) =>
+          (rec.appointmentId != null && Number(rec.appointmentId) === Number(app.appoinments_id)) ||
+          (rec.appoinmentId != null && Number(rec.appoinmentId) === Number(app.appoinments_id))
+      ) || null
+    );
+  };
 
-  const activeAppointments = useMemo(() => {
+  const queueAppointments = useMemo(() => {
+    const q = stripAccentsAndLower(queueSearch);
     return appointments
       .filter(
         (app) =>
           app.status !== 'CANCELLED' &&
           !(app.status && app.status.startsWith('REJECT'))
       )
-      .filter((app) => (patientScope === 'day' ? app.date === selectedDate : true))
+      .filter((app) => !selectedDate || app.date === selectedDate)
+      .filter((app) => {
+        if (queueDeptFilter === 'ALL') return true;
+        const appDept = app.doctor?.specialty || doctorInfo?.specialty || '';
+        return appDept.toLowerCase() === queueDeptFilter.toLowerCase();
+      })
+      .filter((app) => {
+        if (queueStatusFilter === 'ALL') return true;
+        if (queueStatusFilter === 'WAITING') {
+          return isPendingStatus(app.status) || app.status === 'CONFIRMED';
+        }
+        if (queueStatusFilter === 'IN_PROGRESS') {
+          return app.status === 'IN_PROGRESS';
+        }
+        if (queueStatusFilter === 'COMPLETED') {
+          return app.status === 'COMPLETED';
+        }
+        return true;
+      })
+      .filter((app) => {
+        if (!q) return true;
+        const name = stripAccentsAndLower(
+          app.patientName || app.user?.full_name || app.user?.username || ''
+        );
+        const phone = String(app.phone || '');
+        const pid = String(app.patient_id || app.user?.user_id || app.appoinments_id || '');
+        return name.includes(q) || phone.includes(q) || pid.includes(q);
+      })
       .sort((a, b) => {
-        const dateCmp = String(a.date || '').localeCompare(String(b.date || ''));
-        if (dateCmp !== 0) return dateCmp;
+        const order = (st) => {
+          if (st === 'IN_PROGRESS') return 0;
+          if (st === 'CONFIRMED') return 1;
+          if (isPendingStatus(st)) return 2;
+          return 3;
+        };
+        const diff = order(a.status) - order(b.status);
+        if (diff !== 0) return diff;
         return String(a.startTime || '').localeCompare(String(b.startTime || ''));
       });
-  }, [appointments, patientScope, selectedDate]);
+  }, [appointments, selectedDate, queueDeptFilter, queueStatusFilter, queueSearch, doctorInfo]);
+
+  const selectedApp = useMemo(
+    () => appointments.find((a) => a.appoinments_id === selectedAppId) || null,
+    [appointments, selectedAppId]
+  );
+
+  // Auto-select first patient in queue when none selected
+  useEffect(() => {
+    if (!selectedApp && queueAppointments.length > 0 && !isDirty) {
+      const first = queueAppointments[0];
+      const existing = findExistingRecord(first);
+      setSelectedAppId(first.appoinments_id);
+      setExamForm(createEmptyExamState(first, existing, doctorInfo));
+      setIsDirty(false);
+    }
+  }, [queueAppointments, selectedApp, isDirty, medicalRecords, doctorInfo]);
+
+  // Fetch patient history count whenever selected patient changes
+  useEffect(() => {
+    if (!selectedApp?.appoinments_id) {
+      setHistoryCount(0);
+      return;
+    }
+    let cancelled = false;
+    medicalRecordsApi
+      .getPatientHistory({ appointmentId: selectedApp.appoinments_id })
+      .then((res) => {
+        if (!cancelled) {
+          setHistoryCount(Array.isArray(res.data) ? res.data.length : 0);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setHistoryCount(0);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedApp?.appoinments_id, medicalRecords.length]);
+
+  const selectQueuePatient = (app) => {
+    if (!app || app.appoinments_id === selectedAppId) return;
+    if (isDirty) {
+      const ok = window.confirm(
+        'Phiếu khám hiện tại đang có thay đổi chưa lưu. Bạn có chắc muốn chuyển sang bệnh nhân khác?'
+      );
+      if (!ok) return;
+    }
+    const existing = findExistingRecord(app);
+    setSelectedAppId(app.appoinments_id);
+    setExamForm(createEmptyExamState(app, existing, doctorInfo));
+    setIsDirty(false);
+    onMobileTabChange?.('exam');
+  };
+
+  const updateExamField = (patch) => {
+    setExamForm((prev) => ({ ...prev, ...patch }));
+    setIsDirty(true);
+  };
+
+  // Catalog helpers for Khối C
+  const catalogDepartments = useMemo(() => {
+    const depts = Array.isArray(catalogTree?.departments) ? catalogTree.departments : [];
+    const currentDept =
+      selectedApp?.doctor?.specialty || doctorInfo?.specialty || '';
+    if (!currentDept) return depts;
+    return [...depts].sort((a, b) => {
+      const aMatch = a.name?.toLowerCase() === currentDept.toLowerCase() ? 0 : 1;
+      const bMatch = b.name?.toLowerCase() === currentDept.toLowerCase() ? 0 : 1;
+      return aMatch - bMatch;
+    });
+  }, [catalogTree, selectedApp, doctorInfo]);
+
+  const catalogSymptomChips = useMemo(() => {
+    const seen = new Set();
+    const list = [];
+    catalogDepartments.forEach((dept) => {
+      (dept.diseases || []).forEach((dis) => {
+        (dis.symptoms || []).forEach((sym) => {
+          if (sym.active === false) return;
+          const key = sym.name?.toLowerCase();
+          if (key && !seen.has(key)) {
+            seen.add(key);
+            list.push(sym.name);
+          }
+        });
+      });
+    });
+    return list;
+  }, [catalogDepartments]);
+
+  const catalogDiseaseSuggestions = useMemo(() => {
+    const list = [];
+    catalogDepartments.forEach((dept) => {
+      (dept.diseases || []).forEach((dis) => {
+        if (dis.active === false) return;
+        list.push({ id: dis.id, name: dis.name, department: dept.name });
+      });
+    });
+    return list;
+  }, [catalogDepartments]);
+
+  // Live allergy conflict check across structured rows + fallback text
+  const combinedDrugNamesForAllergy = useMemo(() => {
+    const names = (examForm.prescriptionItems || [])
+      .map((r) => (r.drugName || '').trim())
+      .filter(Boolean);
+    if (examForm.legacyPrescriptionText?.trim()) {
+      names.push(examForm.legacyPrescriptionText.trim());
+    }
+    return names.join('\n');
+  }, [examForm.prescriptionItems, examForm.legacyPrescriptionText]);
+
+  const liveAllergyConflicts = useMemo(
+    () => detectAllergyConflicts(selectedApp?.patientAllergies, combinedDrugNamesForAllergy),
+    [selectedApp?.patientAllergies, combinedDrugNamesForAllergy]
+  );
+
+  // Abnormal vitals indicators
+  const vitalsAlerts = useMemo(() => {
+    const sys = Number(examForm.vitalBpSystolic);
+    const dia = Number(examForm.vitalBpDiastolic);
+    const hr = Number(examForm.vitalHeartRate);
+    const temp = Number(examForm.vitalTemperature);
+    const sugar = Number(examForm.vitalBloodSugar);
+    const isMmol = examForm.vitalBloodSugarUnit === 'mmol/L';
+    return {
+      bp:
+        (examForm.vitalBpSystolic && (sys >= 140 || sys < 90)) ||
+        (examForm.vitalBpDiastolic && (dia >= 90 || dia < 60)),
+      hr: examForm.vitalHeartRate && (hr > 100 || hr < 50),
+      temp: examForm.vitalTemperature && (temp >= 37.5 || temp < 35.5),
+      sugar:
+        examForm.vitalBloodSugar &&
+        (isMmol ? sugar >= 7.0 || sugar < 3.9 : sugar >= 126 || sugar < 70),
+    };
+  }, [examForm]);
+
+  // Prescription table handlers
+  const handleRxRowChange = (rowId, field, value) => {
+    setExamForm((prev) => {
+      const nextItems = prev.prescriptionItems.map((row) => {
+        if (row.id !== rowId) return row;
+        const updated = { ...row, [field]: value };
+        if (field === 'totalQty') {
+          updated.manualTotal = true;
+        } else if (
+          field === 'morning' ||
+          field === 'noon' ||
+          field === 'afternoon' ||
+          field === 'evening' ||
+          field === 'days'
+        ) {
+          if (!updated.manualTotal) {
+            updated.totalQty = computeRowTotal(updated);
+          }
+        }
+        return updated;
+      });
+      return {
+        ...prev,
+        prescriptionItems: nextItems,
+        confirmAllergyOverride: field === 'drugName' ? false : prev.confirmAllergyOverride,
+      };
+    });
+    setIsDirty(true);
+  };
+
+  const handleAddRxRow = () => {
+    setExamForm((prev) => ({
+      ...prev,
+      prescriptionItems: [...prev.prescriptionItems, createEmptyRxRow(5)],
+    }));
+    setIsDirty(true);
+  };
+
+  const handleRemoveRxRow = (rowId) => {
+    setExamForm((prev) => {
+      const remaining = prev.prescriptionItems.filter((r) => r.id !== rowId);
+      return {
+        ...prev,
+        prescriptionItems: remaining.length > 0 ? remaining : [createEmptyRxRow(5)],
+      };
+    });
+    setIsDirty(true);
+  };
+
+  const handleClearRx = () => {
+    if (!window.confirm('Xóa toàn bộ các dòng thuốc trong toa hiện tại?')) return;
+    setExamForm((prev) => ({
+      ...prev,
+      prescriptionItems: [createEmptyRxRow(5)],
+      legacyPrescriptionText: '',
+      confirmAllergyOverride: false,
+    }));
+    setIsDirty(true);
+  };
+
+  const handleApplyDaysToAll = (days) => {
+    setExamForm((prev) => ({
+      ...prev,
+      prescriptionItems: prev.prescriptionItems.map((row) => {
+        const updated = { ...row, days: String(days) };
+        if (!updated.manualTotal) {
+          updated.totalQty = computeRowTotal(updated);
+        }
+        return updated;
+      }),
+    }));
+    setIsDirty(true);
+  };
+
+  const handleLoadOldPrescription = (oldRecord, { includeDiagnosisAndNote }) => {
+    const oldItems = parsePrescriptionItems(oldRecord?.prescriptionItemsJson);
+    const mappedItems =
+      oldItems.length > 0
+        ? oldItems.map((it, idx) => ({
+            id: `reused_${idx}_${Date.now()}`,
+            drugName: it.drugName || '',
+            unit: it.unit || 'Viên',
+            days: it.days != null ? String(it.days) : '5',
+            morning: it.morning != null && it.morning !== 0 ? String(it.morning) : '',
+            noon: it.noon != null && it.noon !== 0 ? String(it.noon) : '',
+            afternoon: it.afternoon != null && it.afternoon !== 0 ? String(it.afternoon) : '',
+            evening: it.evening != null && it.evening !== 0 ? String(it.evening) : '',
+            totalQty: it.totalQty != null ? String(it.totalQty) : '',
+            manualTotal: false,
+            usage: it.usage || 'Uống sau ăn',
+          }))
+        : oldRecord?.prescription
+        ? oldRecord.prescription
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .filter(Boolean)
+            .map((line, idx) => {
+              const parts = line.split(/\s+-\s+|\s+\|\s+|\t/);
+              return {
+                ...createEmptyRxRow(5),
+                id: `reused_txt_${idx}_${Date.now()}`,
+                drugName: parts[0] || line,
+                usage: parts.slice(1).join(' - ') || 'Uống sau ăn',
+              };
+            })
+        : [createEmptyRxRow(5)];
+
+    setExamForm((prev) => ({
+      ...prev,
+      prescriptionItems: mappedItems,
+      prescriptionSource: oldRecord?.prescriptionSource || prev.prescriptionSource,
+      confirmAllergyOverride: false,
+      ...(includeDiagnosisAndNote
+        ? {
+            diagnosis: oldRecord?.diagnosis || prev.diagnosis,
+            icdCode: oldRecord?.icdCode || prev.icdCode,
+            secondaryDiagnosis: oldRecord?.secondaryDiagnosis || prev.secondaryDiagnosis,
+            treatment: oldRecord?.treatment || prev.treatment,
+            note: oldRecord?.note || prev.note,
+          }
+        : {}),
+    }));
+    setIsDirty(true);
+    showToast?.('Đã nạp toa cũ vào bảng kê đơn. Vui lòng kiểm tra lại liều lượng và cảnh báo dị ứng.');
+  };
+
+  // Appointment workflow actions
+  const handleConfirmAppointment = async (appointmentId) => {
+    if (!doctorId || !appointmentId) return;
+    setBusyAppointmentId(appointmentId);
+    try {
+      await doctorApi.confirmAppointment(Number(doctorId), appointmentId);
+      await loadAllDoctorData(doctorId);
+      showToast?.('Đã tiếp nhận bệnh nhân (xác nhận lịch khám).');
+    } catch (err) {
+      showToast?.(err.message || 'Không thể tiếp nhận bệnh nhân.', 'error');
+    } finally {
+      setBusyAppointmentId(null);
+    }
+  };
+
+  const handleStartExam = async (appointmentId) => {
+    if (!doctorId || !appointmentId) return;
+    setBusyAppointmentId(appointmentId);
+    try {
+      await doctorApi.startExam(Number(doctorId), appointmentId);
+      await loadAllDoctorData(doctorId);
+      showToast?.('Đã ghi nhận giờ bắt đầu khám.');
+    } catch (err) {
+      showToast?.(err.message || 'Không thể chuyển trạng thái bắt đầu khám.', 'error');
+    } finally {
+      setBusyAppointmentId(null);
+    }
+  };
+
+  const handleRejectAppointment = async (appointmentId) => {
+    if (!doctorId || !appointmentId) return;
+    setBusyAppointmentId(appointmentId);
+    try {
+      await doctorApi.rejectAppointment(Number(doctorId), appointmentId);
+      if (selectedAppId === appointmentId) {
+        setSelectedAppId(null);
+        setIsDirty(false);
+      }
+      await loadAllDoctorData(doctorId);
+      showToast?.('Đã từ chối / chuyển lịch khám và giải phóng slot.');
+    } catch (err) {
+      showToast?.(err.message || 'Không thể từ chối lịch khám.', 'error');
+    } finally {
+      setBusyAppointmentId(null);
+    }
+  };
+
+  const buildExamPayload = (targetStatus) => {
+    const patientId = selectedApp.patient_id || selectedApp.user?.user_id || null;
+    const patientUsername =
+      selectedApp.patientName || selectedApp.user?.username || 'Bệnh nhân';
+
+    const cleanItems = (examForm.prescriptionItems || [])
+      .filter((r) => r.drugName && r.drugName.trim())
+      .map((r) => ({
+        drugName: r.drugName.trim(),
+        unit: r.unit || 'Viên',
+        days: r.days ? Number(r.days) : null,
+        morning: r.morning !== '' ? Number(r.morning) : 0,
+        noon: r.noon !== '' ? Number(r.noon) : 0,
+        afternoon: r.afternoon !== '' ? Number(r.afternoon) : 0,
+        evening: r.evening !== '' ? Number(r.evening) : 0,
+        totalQty: r.totalQty !== '' ? Number(r.totalQty) : null,
+        usage: (r.usage || '').trim(),
+      }));
+
+    const summaryPrescription = buildPrescriptionTextSummary(
+      examForm.prescriptionItems,
+      examForm.legacyPrescriptionText
+    );
+
+    const clsCombined = [
+      ...(examForm.clsSelected || []),
+      examForm.clsNote?.trim() || null,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    return {
+      appointmentId: selectedApp.appoinments_id,
+      appoinmentId: selectedApp.appoinments_id,
+      patient_id: patientId ? Number(patientId) : null,
+      username: patientUsername,
+      doctorId: doctorId ? Number(doctorId) : null,
+      doctorUsername: doctorInfo?.username || currentUser,
+      recordStatus: targetStatus,
+      reason: examForm.reason.trim(),
+      diagnosis: examForm.diagnosis.trim(),
+      icdCode: examForm.icdCode.trim() || null,
+      secondaryDiagnosis: examForm.secondaryDiagnosis.trim() || null,
+      clinicalNotes: examForm.clinicalNotes.trim() || null,
+      paraclinicalOrders: clsCombined || null,
+      vitalBpSystolic: examForm.vitalBpSystolic !== '' ? Number(examForm.vitalBpSystolic) : null,
+      vitalBpDiastolic: examForm.vitalBpDiastolic !== '' ? Number(examForm.vitalBpDiastolic) : null,
+      vitalHeartRate: examForm.vitalHeartRate !== '' ? Number(examForm.vitalHeartRate) : null,
+      vitalTemperature: examForm.vitalTemperature !== '' ? Number(examForm.vitalTemperature) : null,
+      vitalBloodSugar: examForm.vitalBloodSugar !== '' ? Number(examForm.vitalBloodSugar) : null,
+      vitalBloodSugarUnit: examForm.vitalBloodSugarUnit || 'mg/dL',
+      patientWeightKg: examForm.patientWeightKg !== '' ? Number(examForm.patientWeightKg) : null,
+      vitalHeightCm: examForm.vitalHeightCm !== '' ? Number(examForm.vitalHeightCm) : null,
+      prescriptionSource: examForm.prescriptionSource || 'Toa mua tại quầy',
+      prescriptionItemsJson: cleanItems.length > 0 ? JSON.stringify(cleanItems) : null,
+      prescription: summaryPrescription,
+      treatment: examForm.treatment.trim(),
+      note: examForm.note.trim(),
+      disposition: examForm.disposition || 'Cấp toa cho về',
+      followUpDate: examForm.followUpDate || null,
+      followUpNote: examForm.followUpNote.trim() || null,
+      examFee: examForm.examFee !== '' ? Number(examForm.examFee) : null,
+      medicineFee: examForm.medicineFee !== '' ? Number(examForm.medicineFee) : null,
+      confirmAllergyOverride: examForm.confirmAllergyOverride,
+      syncVitalsToHistory: targetStatus === 'FINAL',
+    };
+  };
+
+  const handleSaveRecord = async (mode) => {
+    if (!selectedApp) return;
+    const isFinal = mode === 'FINAL';
+
+    if (isFinal) {
+      if (!examForm.diagnosis.trim()) {
+        showToast?.('Vui lòng nhập chẩn đoán chính trước khi hoàn tất khám.', 'error');
+        return;
+      }
+      const hasDrug =
+        (examForm.prescriptionItems || []).some((r) => r.drugName && r.drugName.trim()) ||
+        Boolean(examForm.legacyPrescriptionText?.trim()) ||
+        Boolean(examForm.treatment?.trim());
+      if (!hasDrug) {
+        showToast?.('Vui lòng kê ít nhất 1 thuốc hoặc nhập phương pháp điều trị.', 'error');
+        return;
+      }
+    }
+
+    if (liveAllergyConflicts.length > 0 && !examForm.confirmAllergyOverride) {
+      showToast?.(
+        `Đơn thuốc khớp tiền sử dị ứng (${liveAllergyConflicts.join(', ')}). Vui lòng tích xác nhận trước khi lưu.`,
+        'error'
+      );
+      return;
+    }
+
+    setSavingExam(true);
+    try {
+      const payload = buildExamPayload(isFinal ? 'FINAL' : 'DRAFT');
+      let savedRecord;
+      if (examForm.medical_recordId) {
+        const res = await medicalRecordsApi.update({
+          ...payload,
+          medical_recordId: examForm.medical_recordId,
+        });
+        savedRecord = res.data;
+      } else {
+        const res = await medicalRecordsApi.create(payload);
+        savedRecord = res.data;
+      }
+
+      if (isFinal && selectedApp.status !== 'COMPLETED') {
+        await doctorApi.completeAppointment(Number(doctorId), selectedApp.appoinments_id);
+      } else if (!isFinal && selectedApp.status !== 'IN_PROGRESS' && selectedApp.status !== 'COMPLETED') {
+        await doctorApi.startExam(Number(doctorId), selectedApp.appoinments_id);
+      }
+
+      await loadAllDoctorData(doctorId);
+      setExamForm(createEmptyExamState(selectedApp, savedRecord, doctorInfo));
+      setIsDirty(false);
+      showToast?.(
+        isFinal
+          ? 'Đã hoàn tất khám, lưu phiếu + sinh hiệu + lịch tái khám và mở lại slot.'
+          : 'Đã lưu nháp phiếu khám.'
+      );
+    } catch (err) {
+      showToast?.(err.message || 'Không thể lưu phiếu khám.', 'error');
+    } finally {
+      setSavingExam(false);
+    }
+  };
+
+  const handleOpenPrintPreview = () => {
+    if (!selectedApp) return;
+    const existing = findExistingRecord(selectedApp);
+    const livePayload = buildExamPayload(examForm.recordStatus || 'FINAL');
+    const previewRecord = {
+      ...(existing || {}),
+      ...livePayload,
+      medical_id: examForm.medical_recordId || existing?.medical_id || null,
+      patientAge: selectedApp.patientAge,
+      patientAgeMonths: selectedApp.patientAgeMonths,
+      patientAllergies: selectedApp.patientAllergies,
+      examDate: existing?.examDate || selectedApp.date,
+      departmentName: selectedApp.doctor?.specialty || doctorInfo?.specialty || '',
+      allergyWarningNote:
+        liveAllergyConflicts.length > 0 && examForm.confirmAllergyOverride
+          ? `Bác sĩ đã xác nhận kê đơn dù có cảnh báo khớp dị ứng (${liveAllergyConflicts.join(', ')}). ${ALLERGY_DISCLAIMER}`
+          : existing?.allergyWarningNote || null,
+    };
+    setPrintContext({ record: previewRecord, appointment: selectedApp });
+  };
+
+  // Side Drawer: Child Profile + Vaccination
+  const handleOpenChildDrawer = async () => {
+    if (!selectedApp?.childProfileId) {
+      showToast?.('Lịch hẹn này không gắn hồ sơ bé đã lưu.', 'error');
+      return;
+    }
+    setChildDrawer({
+      loading: true,
+      childId: selectedApp.childProfileId,
+      profile: null,
+      vaccinations: [],
+    });
+    try {
+      const [childRes, vacRes] = await Promise.all([
+        childApi.get(selectedApp.childProfileId),
+        childApi.listVaccinations(selectedApp.childProfileId),
+      ]);
+      setChildDrawer({
+        loading: false,
+        childId: selectedApp.childProfileId,
+        profile: childRes.data || null,
+        vaccinations: Array.isArray(vacRes.data) ? vacRes.data : [],
+      });
+    } catch (err) {
+      setChildDrawer(null);
+      showToast?.(err.message || 'Không thể tải hồ sơ bé và lịch tiêm.', 'error');
+    }
+  };
+
+  const handleAddDrawerVaccination = async (e) => {
+    e.preventDefault();
+    if (!childDrawer?.childId || !newVacForm.vaccineName.trim()) {
+      showToast?.('Vui lòng nhập tên vắc-xin.', 'error');
+      return;
+    }
+    setSavingVac(true);
+    try {
+      await childApi.createVaccination(childDrawer.childId, {
+        vaccineName: newVacForm.vaccineName.trim(),
+        doseNumber: newVacForm.doseNumber.trim(),
+        scheduledDate: newVacForm.scheduledDate || null,
+        administeredDate: newVacForm.administeredDate || null,
+        status: newVacForm.status,
+        notes: newVacForm.notes.trim(),
+      });
+      setNewVacForm({
+        vaccineName: '',
+        doseNumber: '',
+        scheduledDate: '',
+        administeredDate: '',
+        status: 'PLANNED',
+        notes: '',
+      });
+      const vacRes = await childApi.listVaccinations(childDrawer.childId);
+      setChildDrawer((prev) =>
+        prev ? { ...prev, vaccinations: Array.isArray(vacRes.data) ? vacRes.data : [] } : prev
+      );
+      showToast?.('Đã thêm mũi tiêm vào hồ sơ bé.');
+    } catch (err) {
+      showToast?.(err.message || 'Không thể thêm mũi tiêm.', 'error');
+    } finally {
+      setSavingVac(false);
+    }
+  };
+
+  const handleToggleDrawerVaccination = async (item) => {
+    if (!childDrawer?.childId) return;
+    const nextStatus = item.status === 'DONE' ? 'PLANNED' : 'DONE';
+    try {
+      await childApi.updateVaccination(childDrawer.childId, item.id, {
+        status: nextStatus,
+        administeredDate:
+          nextStatus === 'DONE' ? item.administeredDate || getTodayVN() : null,
+      });
+      const vacRes = await childApi.listVaccinations(childDrawer.childId);
+      setChildDrawer((prev) =>
+        prev ? { ...prev, vaccinations: Array.isArray(vacRes.data) ? vacRes.data : [] } : prev
+      );
+    } catch (err) {
+      showToast?.(err.message || 'Không thể cập nhật mũi tiêm.', 'error');
+    }
+  };
+
+  const handleOpenPatientMetrics = async (patientUserId, patientName) => {
+    if (!patientUserId) return;
+    setPatientMetricsModal({ patientName, loading: true, items: [] });
+    try {
+      const res = await healthMetricsApi.getByPatient(patientUserId);
+      setPatientMetricsModal({
+        patientName,
+        loading: false,
+        items: Array.isArray(res.data) ? res.data : [],
+      });
+    } catch (err) {
+      setPatientMetricsModal(null);
+      showToast?.(err.message || 'Không thể tải chỉ số sức khỏe của bệnh nhân.', 'error');
+    }
+  };
+
+  // Slot Management handlers
+  const daySlots = useMemo(() => {
+    return slots
+      .filter((s) => (s.workDate || s.date) === selectedDate)
+      .sort((a, b) => String(a.startTime || '').localeCompare(String(b.startTime || '')));
+  }, [slots, selectedDate]);
 
   const findActiveAppointmentForSlot = (slot) => {
     const slotId = slot.DoctorSlot_Id || slot.doctorSlot_Id || slot.id;
@@ -273,58 +1141,9 @@ export default function DoctorSection({ currentUser, showToast }) {
     }).length;
   };
 
-  const findExistingRecord = (app) => {
-    if (!medicalRecords.length || app?.appoinments_id == null) return null;
-    const exactByAppId = medicalRecords.find(
-      (rec) =>
-        (rec.appointmentId != null && Number(rec.appointmentId) === Number(app.appoinments_id)) ||
-        (rec.appoinmentId != null && Number(rec.appoinmentId) === Number(app.appoinments_id))
-    );
-    if (exactByAppId) return exactByAppId;
-
-    // Fallback chỉ cho dữ liệu cũ chưa gắn appointmentId
-    const appPatientId = app.patient_id || app.user?.user_id;
-    const appPatientName = (app.patientName || app.user?.username || '').toLowerCase();
-    const appReason = (app.reason || '').trim().toLowerCase();
-
-    const legacyMatches = medicalRecords.filter((rec) => {
-      if (rec.appointmentId != null || rec.appoinmentId != null) return false;
-      const pidMatch =
-        appPatientId && rec.patient_id && Number(rec.patient_id) === Number(appPatientId);
-      const pnameMatch =
-        appPatientName &&
-        rec.patientName &&
-        rec.patientName.toLowerCase() === appPatientName;
-      const docMatch =
-        !doctorId ||
-        !rec.doctor_id ||
-        Number(rec.doctor_id) === Number(doctorId);
-      return (pidMatch || pnameMatch) && docMatch;
-    });
-
-    if (legacyMatches.length === 0) return null;
-    const exactReason = legacyMatches.find(
-      (rec) => appReason && (rec.reason || '').trim().toLowerCase() === appReason
-    );
-    return exactReason || legacyMatches[legacyMatches.length - 1];
-  };
-
-  const handleOpenAddSlotModal = () => {
-    setAddSlotForm({
-      workdate: selectedDate,
-      startShift: '08:00',
-      endShift: '17:00',
-      durationMinutes: 60,
-    });
-    setShowAddSlotModal(true);
-  };
-
   const handleCreateSlots = async (e) => {
     e.preventDefault();
-    if (!doctorId) {
-      showToast?.('Không xác định được mã bác sĩ.', 'error');
-      return;
-    }
+    if (!doctorId) return;
     const ensureSeconds = (t) => (t.length === 5 ? `${t}:00` : t);
     setSavingSlot(true);
     try {
@@ -356,521 +1175,1229 @@ export default function DoctorSection({ currentUser, showToast }) {
     }
   };
 
-  const handleConfirmAppointment = async (appointmentId) => {
-    if (!doctorId || !appointmentId) return;
-    setBusyAppointmentId(appointmentId);
-    try {
-      await doctorApi.confirmAppointment(Number(doctorId), appointmentId);
-      await loadAllDoctorData(doctorId);
-      showToast?.('Đã xác nhận lịch khám với bệnh nhân.');
-    } catch (err) {
-      showToast?.(err.message || 'Không thể xác nhận lịch khám.', 'error');
-    } finally {
-      setBusyAppointmentId(null);
-    }
+  const renderQueueStatusBadge = (status) => {
+    if (status === 'COMPLETED') return <span className="badge badge-completed">Hoàn tất</span>;
+    if (status === 'IN_PROGRESS') return <span className="badge his-badge-progress">Đang khám</span>;
+    if (status === 'CONFIRMED') return <span className="badge badge-confirmed">Đã tiếp nhận</span>;
+    return <span className="badge badge-empty">Đặt lịch</span>;
   };
 
-  const handleCompleteAppointment = async (appointmentId) => {
-    if (!doctorId || !appointmentId) return;
-    setBusyAppointmentId(appointmentId);
-    try {
-      await doctorApi.completeAppointment(Number(doctorId), appointmentId);
-      await loadAllDoctorData(doctorId);
-      showToast?.('Đã hoàn thành khám! Slot đã được mở lại để nhận lịch mới.');
-    } catch (err) {
-      showToast?.(err.message || 'Không thể hoàn thành lịch khám.', 'error');
-    } finally {
-      setBusyAppointmentId(null);
-    }
-  };
-
-  const handleRejectAppointment = async (appointmentId) => {
-    if (!doctorId || !appointmentId) return;
-    setBusyAppointmentId(appointmentId);
-    try {
-      await doctorApi.rejectAppointment(Number(doctorId), appointmentId);
-      await loadAllDoctorData(doctorId);
-      showToast?.('Đã từ chối / chuyển lịch khám và giải phóng slot.');
-    } catch (err) {
-      showToast?.(err.message || 'Không thể từ chối lịch khám.', 'error');
-    } finally {
-      setBusyAppointmentId(null);
-    }
-  };
-
-  const handleOpenExamModal = (app) => {
-    const existing = findExistingRecord(app);
-    setExamTarget(app);
-    setExamForm({
-      medical_recordId: existing ? existing.medical_id || existing.medical_recordId : null,
-      diagnosis: existing?.diagnosis || '',
-      prescription: existing?.prescription || '',
-      note: existing?.note || '',
-      followUpDate: existing?.followUpDate || '',
-      examFee: existing?.examFee != null ? String(existing.examFee) : '',
-      medicineFee: existing?.medicineFee != null ? String(existing.medicineFee) : '',
-      confirmAllergyOverride: Boolean(existing?.allergyWarningConfirmed),
-    });
-  };
-
-  const handleOpenPatientMetrics = async (patientUserId, patientName) => {
-    if (!patientUserId) return;
-    setPatientMetricsModal({ patientName, loading: true, items: [] });
-    try {
-      const res = await healthMetricsApi.getByPatient(patientUserId);
-      setPatientMetricsModal({
-        patientName,
-        loading: false,
-        items: Array.isArray(res.data) ? res.data : [],
-      });
-    } catch (err) {
-      setPatientMetricsModal(null);
-      showToast?.(err.message || 'Không thể tải chỉ số sức khỏe của bệnh nhân.', 'error');
-    }
-  };
-
-  const handleSaveExamRecord = async (e) => {
-    e.preventDefault();
-    if (!examTarget) return;
-    if (!examForm.diagnosis.trim() || !examForm.prescription.trim()) {
-      showToast?.('Vui lòng nhập đầy đủ chẩn đoán và đơn thuốc.', 'error');
-      return;
-    }
-    if (liveAllergyConflicts.length > 0 && !examForm.confirmAllergyOverride) {
-      showToast?.(
-        `Đơn thuốc khớp tiền sử dị ứng (${liveAllergyConflicts.join(', ')}). Vui lòng xác nhận trước khi lưu.`,
-        'error'
-      );
-      return;
-    }
-
-    setSavingExam(true);
-    try {
-      const patientId = examTarget.patient_id || examTarget.user?.user_id || null;
-      const patientUsername =
-        examTarget.patientName || examTarget.user?.username || 'Bệnh nhân';
-
-      const payload = {
-        appointmentId: examTarget.appoinments_id,
-        appoinmentId: examTarget.appoinments_id,
-        patient_id: patientId ? Number(patientId) : null,
-        username: patientUsername,
-        doctorId: doctorId ? Number(doctorId) : null,
-        doctorUsername: doctorInfo?.username || currentUser,
-        reason: examTarget.reason || '',
-        diagnosis: examForm.diagnosis.trim(),
-        treatment: '',
-        prescription: examForm.prescription.trim(),
-        note: examForm.note.trim(),
-        followUpDate: examForm.followUpDate || null,
-        examFee: examForm.examFee !== '' ? Number(examForm.examFee) : null,
-        medicineFee: examForm.medicineFee !== '' ? Number(examForm.medicineFee) : null,
-        confirmAllergyOverride: examForm.confirmAllergyOverride,
-      };
-
-      if (examForm.medical_recordId) {
-        await medicalRecordsApi.update({
-          ...payload,
-          medical_recordId: examForm.medical_recordId,
-        });
-      } else {
-        await medicalRecordsApi.create(payload);
-      }
-
-      if (examTarget.status !== 'COMPLETED') {
-        await appointmentApi.update({
-          appoinmentId: examTarget.appoinments_id,
-          status: 'COMPLETED',
-        });
-      }
-
-      setExamTarget(null);
-      await loadAllDoctorData(doctorId);
-      showToast?.('Đã lưu phiếu khám và mở lại slot để nhận lịch tiếp theo.');
-    } catch (err) {
-      showToast?.(err.message || 'Không thể lưu phiếu khám.', 'error');
-    } finally {
-      setSavingExam(false);
-    }
-  };
-
-  const renderAppointmentStatusBadge = (status) => {
-    if (status === 'COMPLETED') {
-      return <span className="badge badge-completed">Đã khám</span>;
-    }
-    if (isPendingStatus(status)) {
-      return <span className="badge badge-empty">Chờ xác nhận</span>;
-    }
-    return <span className="badge badge-confirmed">Đã xác nhận</span>;
-  };
+  const selectedPatientDisplay =
+    selectedApp?.patientName ||
+    selectedApp?.user?.full_name ||
+    selectedApp?.user?.username ||
+    'Bệnh nhân';
+  const selectedDepartment =
+    selectedApp?.doctor?.specialty || doctorInfo?.specialty || 'Nội tổng quát';
+  const isPediatricPatient =
+    selectedDepartment.toLowerCase().includes('nhi') || Boolean(selectedApp?.childProfileId);
+  const selectedHasRealAllergies = hasRealAllergies(selectedApp?.patientAllergies);
 
   return (
-    <div className="page-stack">
-      {/* Header */}
+    <div className="page-stack" style={{ gap: '14px' }}>
+      {/* Header chuyển nhanh giữa Bàn khám & Quản lý Slot */}
       <div className="page-header">
         <div>
-          <h1 className="page-title">Trang Slot Bác Sĩ</h1>
+          <h1 className="page-title">Bàn khám ngoại trú HIS • Phòng khám Đa khoa An Tâm</h1>
           <p className="page-subtitle">
-            BS. {doctorInfo?.username || currentUser} •{' '}
-            {doctorInfo?.specialty || 'Chuyên khoa'}
+            BS. {doctorInfo?.username || currentUser} • Khoa {doctorInfo?.specialty || 'Chuyên khoa'}
+            {doctorInfo?.room_number ? ` • Phòng ${doctorInfo.room_number}` : ''}
           </p>
         </div>
 
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm"
-          onClick={() => doctorId && loadAllDoctorData(doctorId)}
-          disabled={loading}
-        >
-          <RefreshCw size={14} />
-          <span>Làm mới</span>
-        </button>
-      </div>
-
-      {/* ==================== KHUNG GIỜ LÀM VIỆC NỐI VỚI LỊCH KHÁM ==================== */}
-      <section className="card">
-        <div className="card-header">
-          <div>
-            <h2 className="card-title">
-              Khung giờ làm việc ({formatDateVN(selectedDate)})
-            </h2>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-            <input
-              type="date"
-              className="form-control"
-              style={{ width: '165px', height: '36px' }}
-              value={selectedDate}
-              onChange={(e) => setSelectedDate(e.target.value)}
-              aria-label="Chọn ngày làm việc"
-            />
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+          <div className="his-density-switch desktop-only-control" role="group" aria-label="Chế độ hiển thị">
+            <span className="td-muted" style={{ fontSize: '12px', marginRight: '4px' }}>Chế độ hiển thị:</span>
             <button
               type="button"
-              className="btn btn-primary btn-sm"
-              onClick={handleOpenAddSlotModal}
-              disabled={!doctorId}
+              className={`his-density-btn ${density === 'compact' ? 'active' : ''}`}
+              onClick={() => handleToggleDensity('compact')}
             >
-              <Plus size={15} />
-              <span>Thêm nhanh khung giờ</span>
+              Gọn (HIS)
+            </button>
+            <button
+              type="button"
+              className={`his-density-btn ${density === 'comfortable' ? 'active' : ''}`}
+              onClick={() => handleToggleDensity('comfortable')}
+            >
+              Thoáng
             </button>
           </div>
-        </div>
 
-        {loading && daySlots.length === 0 ? (
-          <div className="empty-box">Đang tải danh sách khung giờ...</div>
-        ) : daySlots.length === 0 ? (
-          <div className="empty-box">
-            Chưa có khung giờ nào trong ngày {formatDateVN(selectedDate)}. Bấm{' '}
-            <strong>Thêm nhanh khung giờ</strong> để mở lịch tiếp nhận bệnh nhân (mỗi ca 1 tiếng).
+          <div className="segmented-tabs desktop-only-control">
+            <button
+              type="button"
+              className={`segmented-tab ${workspaceTab === 'workbench' ? 'active' : ''}`}
+              onClick={() => {
+                setWorkspaceTab('workbench');
+                if (mobileTab === 'slots') onMobileTabChange?.('queue');
+              }}
+            >
+              <Stethoscope size={15} />
+              <span>Bàn khám ngoại trú</span>
+            </button>
+            <button
+              type="button"
+              className={`segmented-tab ${workspaceTab === 'slots' ? 'active' : ''}`}
+              onClick={() => {
+                setWorkspaceTab('slots');
+                onMobileTabChange?.('slots');
+              }}
+            >
+              <Clock size={15} />
+              <span>Khung giờ (Slot)</span>
+            </button>
           </div>
-        ) : (
-          <div className="doctor-slots-grid">
-            {daySlots.map((slot) => {
-              const id = slot.DoctorSlot_Id || slot.doctorSlot_Id || slot.id;
-              const isBooked = slot.book === true;
-              const isLocked = slot.active === false;
-              const matchedApp = findActiveAppointmentForSlot(slot);
-              const completedCount = countCompletedForSlot(slot);
-              const isPendingApp = matchedApp && isPendingStatus(matchedApp.status);
-              const isBusy = matchedApp && busyAppointmentId === matchedApp.appoinments_id;
 
-              return (
-                <div
-                  key={id}
-                  className={`doctor-slot-card ${
-                    isBooked ? 'is-booked' : isLocked ? 'is-locked' : ''
-                  }`}
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => doctorId && loadAllDoctorData(doctorId)}
+            disabled={loading}
+          >
+            <RefreshCw size={14} />
+            <span>Làm mới</span>
+          </button>
+        </div>
+      </div>
+
+      {/* ==================== TAB 1: BÀN KHÁM NGOẠI TRÚ 1 MÀN HÌNH (SPLIT-VIEW) ==================== */}
+      {workspaceTab === 'workbench' && (
+        <>
+          <div className="his-mobile-subtabs" role="tablist" aria-label="Các bước bàn khám trên di động">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mobileTab === 'queue'}
+              className={`his-mobile-subtab ${mobileTab === 'queue' ? 'active' : ''}`}
+              onClick={() => onMobileTabChange?.('queue')}
+            >
+              1. Hàng đợi ({queueAppointments.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mobileTab === 'exam'}
+              className={`his-mobile-subtab ${mobileTab === 'exam' ? 'active' : ''}`}
+              onClick={() => onMobileTabChange?.('exam')}
+            >
+              2. Khám &amp; Sinh hiệu
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mobileTab === 'rx'}
+              className={`his-mobile-subtab ${mobileTab === 'rx' ? 'active' : ''}`}
+              onClick={() => onMobileTabChange?.('rx')}
+            >
+              3. Đơn thuốc &amp; Xong
+            </button>
+          </div>
+
+        <div
+          className={`his-workbench ${density === 'compact' ? 'his-density-compact' : ''}`}
+          data-mobile-tab={mobileTab}
+        >
+          {/* CỘT TRÁI (~29%): HÀNG ĐỢI BỆNH NHÂN TRONG NGÀY */}
+          <aside className="his-queue-panel">
+            <div className="his-queue-filters">
+              <div className="his-queue-filter-row">
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flex: 1 }}>
+                  <Calendar size={14} color="#0284C7" />
+                  <input
+                    type="date"
+                    className="form-control his-compact-input"
+                    value={selectedDate}
+                    onChange={(e) => setSelectedDate(e.target.value)}
+                    aria-label="Chọn ngày khám"
+                  />
+                </div>
+                <select
+                  className="form-control his-compact-input"
+                  style={{ width: 'auto', minWidth: '115px' }}
+                  value={queueDeptFilter}
+                  onChange={(e) => setQueueDeptFilter(e.target.value)}
+                  aria-label="Lọc theo khoa"
                 >
-                  <div className="doctor-slot-top">
-                    <span className="slot-time">
-                      {formatTimeShort(slot.startTime)} - {formatTimeShort(slot.endTime)}
-                    </span>
-                    {isLocked ? (
-                      <span className="badge badge-neutral">Đã khóa</span>
-                    ) : isPendingApp ? (
-                      <span className="badge badge-empty">Chờ xác nhận</span>
-                    ) : isBooked ? (
-                      <span className="badge badge-confirmed">Đã xác nhận</span>
-                    ) : (
-                      <span className="badge badge-completed">Có thể nhận lịch</span>
-                    )}
-                  </div>
+                  <option value="ALL">Tất cả khoa</option>
+                  <option value="Nội tổng quát">Nội tổng quát</option>
+                  <option value="Nhi">Nhi</option>
+                </select>
+              </div>
 
-                  <div className="doctor-slot-bottom" style={{ flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
-                      {isBooked
-                        ? matchedApp
-                          ? `BN: ${matchedApp.patientName || matchedApp.user?.username || 'Đã đặt'}`
-                          : 'Đã có bệnh nhân đặt'
-                        : completedCount > 0
-                        ? `Đã khám ${completedCount} ca • Sẵn sàng nhận lịch`
-                        : 'Trống • Sẵn sàng nhận lịch'}
-                    </span>
+              <div className="his-search-box">
+                <Search size={14} color="#64748B" />
+                <input
+                  type="text"
+                  value={queueSearch}
+                  onChange={(e) => setQueueSearch(e.target.value)}
+                  placeholder="Tìm họ tên, SĐT, mã BN..."
+                />
+              </div>
 
-                    {!isBooked && !isLocked && (
+              <div className="his-status-pills">
+                {[
+                  { id: 'ALL', label: 'Tất cả' },
+                  { id: 'WAITING', label: 'Chờ khám' },
+                  { id: 'IN_PROGRESS', label: 'Đang khám' },
+                  { id: 'COMPLETED', label: 'Đã khám' },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    className={`his-pill-btn ${queueStatusFilter === tab.id ? 'active' : ''}`}
+                    onClick={() => setQueueStatusFilter(tab.id)}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="his-queue-count">
+              Hàng đợi {selectedDate ? formatDateVN(selectedDate) : 'tất cả ngày'} ({queueAppointments.length} BN)
+            </div>
+
+            <div className="his-queue-list">
+              {loading && queueAppointments.length === 0 ? (
+                <div className="empty-box">Đang tải hàng đợi...</div>
+              ) : queueAppointments.length === 0 ? (
+                <div className="empty-box">
+                  Không có bệnh nhân phù hợp bộ lọc.
+                  {selectedDate && (
+                    <div style={{ marginTop: '8px' }}>
                       <button
                         type="button"
-                        className="btn btn-danger-outline btn-sm"
-                        onClick={() => handleLockSlot(id)}
-                        title="Khóa slot bận"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => setSelectedDate('')}
                       >
-                        <Lock size={13} />
-                        <span>Khóa slot</span>
+                        Xem tất cả các ngày
                       </button>
-                    )}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                queueAppointments.map((app, index) => {
+                  const isActive = app.appoinments_id === selectedAppId;
+                  const pName =
+                    app.patientName || app.user?.full_name || app.user?.username || 'Bệnh nhân';
+                  const appDept = app.doctor?.specialty || doctorInfo?.specialty || 'Khám bệnh';
+                  const hasAllergy = hasRealAllergies(app.patientAllergies);
 
-                    {isBooked && matchedApp && isPendingApp && (
-                      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                  return (
+                    <button
+                      key={app.appoinments_id}
+                      type="button"
+                      className={`his-queue-item ${isActive ? 'active' : ''}`}
+                      onClick={() => selectQueuePatient(app)}
+                    >
+                      <div className="his-queue-item-top">
+                        <span className="his-queue-stt">#{index + 1}</span>
+                        <span className="his-queue-name">{pName}</span>
+                        {renderQueueStatusBadge(app.status)}
+                      </div>
+
+                      <div className="his-queue-meta">
+                        <span>{formatPatientAge(app)}</span>
+                        <span>•</span>
+                        <span>{appDept}</span>
+                        <span>•</span>
+                        <strong>{formatTimeShort(app.startTime)}</strong>
+                      </div>
+
+                      {(hasAllergy || app.emergencyWarning) && (
+                        <div className="his-queue-badges">
+                          {app.emergencyWarning && (
+                            <span className="emergency-badge">
+                              <AlertTriangle size={11} />
+                              <span>Ưu tiên / Cấp cứu</span>
+                            </span>
+                          )}
+                          {hasAllergy && (
+                            <span className="allergy-badge">
+                              Dị ứng: {app.patientAllergies}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </aside>
+
+          {/* CỘT PHẢI (~71%): KHÔNG GIAN KHÁM BỆNH -> CHẨN ĐOÁN -> KÊ LIỆU TRÌNH */}
+          <section className="his-exam-panel">
+            {!selectedApp ? (
+              <div className="card empty-box" style={{ padding: '48px 20px' }}>
+                Chọn một bệnh nhân ở cột hàng đợi bên trái để bắt đầu tiếp nhận, khám bệnh và kê đơn.
+              </div>
+            ) : (
+              <div className="his-exam-stack">
+                {/* KHỐI A: THANH HÀNH CHÍNH, CẢNH BÁO AN TOÀN & 3 MỐC THỜI GIAN (CỐ ĐỊNH TRÊN ĐẦU) */}
+                <div className="card his-sticky-header his-mobile-step-exam">
+                  <div className="his-admin-top">
+                    <div>
+                      <div className="his-patient-headline">
+                        <h2 className="his-patient-name">{selectedPatientDisplay}</h2>
+                        <span className="badge badge-confirmed">{selectedDepartment}</span>
+                        {renderQueueStatusBadge(selectedApp.status)}
+                      </div>
+                      <div className="td-muted" style={{ marginTop: '4px' }}>
+                        Mã LH: <strong>#{selectedApp.appoinments_id}</strong>
+                        {selectedApp.patient_id || selectedApp.user?.user_id
+                          ? ` • Mã BN: #${selectedApp.patient_id || selectedApp.user?.user_id}`
+                          : ''}
+                        {selectedApp.phone ? ` • SĐT: ${selectedApp.phone}` : ''}
+                        {' • '}Tuổi: <strong>{formatPatientAge(selectedApp)}</strong>
+                      </div>
+                    </div>
+
+                    <div className="his-quick-tools">
+                      <button
+                        type="button"
+                        className="btn btn-outline-primary btn-sm"
+                        onClick={() => setShowHistoryModal(true)}
+                      >
+                        <History size={14} />
+                        <span>Lịch sử khám &amp; Dùng toa cũ ({historyCount})</span>
+                      </button>
+
+                      {selectedApp.childProfileId != null && (
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${isPediatricPatient ? 'btn-primary' : 'btn-outline-primary'}`}
+                          onClick={handleOpenChildDrawer}
+                        >
+                          <Baby size={14} />
+                          <span>Hồ sơ bé &amp; Tiêm chủng</span>
+                        </button>
+                      )}
+
+                      {(selectedApp.user?.user_id || selectedApp.patient_id) && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() =>
+                            handleOpenPatientMetrics(
+                              selectedApp.user?.user_id || selectedApp.patient_id,
+                              selectedPatientDisplay
+                            )
+                          }
+                        >
+                          <Activity size={14} />
+                          <span>Chỉ số HA/ĐH</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* 3 mốc thời gian & thao tác trạng thái */}
+                  <div className="his-timestamps-bar">
+                    <div className="his-time-chips">
+                      <span className="his-time-chip">
+                        <Clock size={12} />
+                        <span>Giờ đặt lịch: <strong>{formatTimeShort(selectedApp.startTime)} ({formatDateVN(selectedApp.date)})</strong></span>
+                      </span>
+                      <span className="his-time-chip">
+                        <Check size={12} />
+                        <span>Giờ tiếp nhận: <strong>{formatDateTimeShort(selectedApp.checkedInAt)}</strong></span>
+                      </span>
+                      <span className="his-time-chip">
+                        <Stethoscope size={12} />
+                        <span>Giờ bắt đầu khám: <strong>{formatDateTimeShort(selectedApp.examStartedAt)}</strong></span>
+                      </span>
+                    </div>
+
+                    <div className="his-status-actions">
+                      {isPendingStatus(selectedApp.status) && (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            disabled={busyAppointmentId === selectedApp.appoinments_id}
+                            onClick={() => handleConfirmAppointment(selectedApp.appoinments_id)}
+                          >
+                            Tiếp nhận
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-danger-outline btn-sm"
+                            disabled={busyAppointmentId === selectedApp.appoinments_id}
+                            onClick={() => handleRejectAppointment(selectedApp.appoinments_id)}
+                          >
+                            Từ chối
+                          </button>
+                        </>
+                      )}
+                      {selectedApp.status !== 'COMPLETED' && selectedApp.status !== 'IN_PROGRESS' && (
                         <button
                           type="button"
                           className="btn btn-primary btn-sm"
-                          disabled={isBusy}
-                          onClick={() => handleConfirmAppointment(matchedApp.appoinments_id)}
+                          disabled={busyAppointmentId === selectedApp.appoinments_id}
+                          onClick={() => handleStartExam(selectedApp.appoinments_id)}
                         >
-                          <Check size={13} />
-                          <span>Xác nhận lịch khám</span>
+                          Bắt đầu khám
                         </button>
-                        <button
-                          type="button"
-                          className="btn btn-danger-outline btn-sm"
-                          disabled={isBusy}
-                          onClick={() => handleRejectAppointment(matchedApp.appoinments_id)}
-                        >
-                          <span>Từ chối</span>
-                        </button>
-                      </div>
-                    )}
+                      )}
+                    </div>
+                  </div>
 
-                    {isBooked && matchedApp && !isPendingApp && (
-                      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                        <button
-                          type="button"
-                          className="btn btn-outline-primary btn-sm"
-                          disabled={isBusy}
-                          onClick={() => handleCompleteAppointment(matchedApp.appoinments_id)}
-                        >
-                          <span>Khám xong</span>
-                        </button>
+                  {/* Banner Cảnh báo dị ứng & Dấu hiệu nguy hiểm */}
+                  {(selectedHasRealAllergies || selectedApp.emergencyWarning) && (
+                    <div className="his-safety-banners">
+                      {selectedHasRealAllergies && (
+                        <div className="inline-alert inline-alert-danger" style={{ padding: '8px 12px' }}>
+                          <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
+                          <div>
+                            <strong>CẢNH BÁO DỊ ỨNG:</strong> {selectedApp.patientAllergies}
+                          </div>
+                        </div>
+                      )}
+                      {selectedApp.emergencyWarning && (
+                        <div className="inline-alert inline-alert-danger" style={{ padding: '8px 12px' }}>
+                          <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
+                          <div>
+                            <strong>CẢNH BÁO DẤU HIỆU NGUY HIỂM:</strong>{' '}
+                            {selectedApp.emergencySymptoms || 'Có triệu chứng cảnh báo cấp cứu'}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* KHỐI B: CHỈ SỐ SINH HIỆU (VITALS) */}
+                <div className="card his-block his-mobile-step-exam">
+                  <div className="his-block-title">Chỉ số sinh hiệu (Vitals)</div>
+                  <div className="his-vitals-row">
+                    <div className="his-vital-field">
+                      <label className="form-label" htmlFor="vitalSys">Huyết áp (mmHg)</label>
+                      <div className="his-bp-pair">
+                        <input
+                          id="vitalSys"
+                          type="number"
+                          min="50"
+                          max="300"
+                          className={`form-control his-compact-input ${vitalsAlerts.bp ? 'is-abnormal' : ''}`}
+                          placeholder="T.thu"
+                          value={examForm.vitalBpSystolic}
+                          onChange={(e) => updateExamField({ vitalBpSystolic: e.target.value })}
+                        />
+                        <span>/</span>
+                        <input
+                          type="number"
+                          min="30"
+                          max="200"
+                          className={`form-control his-compact-input ${vitalsAlerts.bp ? 'is-abnormal' : ''}`}
+                          placeholder="T.trương"
+                          value={examForm.vitalBpDiastolic}
+                          onChange={(e) => updateExamField({ vitalBpDiastolic: e.target.value })}
+                          aria-label="Huyết áp tâm trương"
+                        />
                       </div>
-                    )}
+                    </div>
+
+                    <div className="his-vital-field">
+                      <label className="form-label" htmlFor="vitalHr">Mạch (l/p)</label>
+                      <input
+                        id="vitalHr"
+                        type="number"
+                        min="20"
+                        max="250"
+                        className={`form-control his-compact-input ${vitalsAlerts.hr ? 'is-abnormal' : ''}`}
+                        placeholder="75"
+                        value={examForm.vitalHeartRate}
+                        onChange={(e) => updateExamField({ vitalHeartRate: e.target.value })}
+                      />
+                    </div>
+
+                    <div className="his-vital-field">
+                      <label className="form-label" htmlFor="vitalTemp">Nhiệt độ (°C)</label>
+                      <input
+                        id="vitalTemp"
+                        type="number"
+                        step="0.1"
+                        min="34"
+                        max="43"
+                        className={`form-control his-compact-input ${vitalsAlerts.temp ? 'is-abnormal' : ''}`}
+                        placeholder="36.8"
+                        value={examForm.vitalTemperature}
+                        onChange={(e) => updateExamField({ vitalTemperature: e.target.value })}
+                      />
+                    </div>
+
+                    <div className="his-vital-field">
+                      <label className="form-label" htmlFor="vitalSugar">Đường huyết</label>
+                      <div className="his-bp-pair">
+                        <input
+                          id="vitalSugar"
+                          type="number"
+                          step="0.1"
+                          min="1"
+                          max="1000"
+                          className={`form-control his-compact-input ${vitalsAlerts.sugar ? 'is-abnormal' : ''}`}
+                          placeholder="95"
+                          value={examForm.vitalBloodSugar}
+                          onChange={(e) => updateExamField({ vitalBloodSugar: e.target.value })}
+                        />
+                        <select
+                          className="form-control his-compact-input"
+                          style={{ width: '82px' }}
+                          value={examForm.vitalBloodSugarUnit}
+                          onChange={(e) => updateExamField({ vitalBloodSugarUnit: e.target.value })}
+                          aria-label="Đơn vị đường huyết"
+                        >
+                          <option value="mg/dL">mg/dL</option>
+                          <option value="mmol/L">mmol/L</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="his-vital-field">
+                      <label className="form-label" htmlFor="vitalWeight">Cân nặng (kg)</label>
+                      <input
+                        id="vitalWeight"
+                        type="number"
+                        step="0.1"
+                        min="0.5"
+                        max="250"
+                        className="form-control his-compact-input"
+                        placeholder="kg"
+                        value={examForm.patientWeightKg}
+                        onChange={(e) => updateExamField({ patientWeightKg: e.target.value })}
+                      />
+                    </div>
+
+                    <div className="his-vital-field">
+                      <label className="form-label" htmlFor="vitalHeight">Chiều cao (cm)</label>
+                      <input
+                        id="vitalHeight"
+                        type="number"
+                        step="0.5"
+                        min="30"
+                        max="230"
+                        className="form-control his-compact-input"
+                        placeholder="cm"
+                        value={examForm.vitalHeightCm}
+                        onChange={(e) => updateExamField({ vitalHeightCm: e.target.value })}
+                      />
+                    </div>
                   </div>
                 </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
 
-      {/* ==================== DANH SÁCH BỆNH NHÂN THEO CHUYÊN NGÀNH ==================== */}
-      <section className="card">
-        <div className="card-header">
-          <h2 className="card-title">
-            Danh sách bệnh nhân • {doctorInfo?.specialty || 'Chuyên khoa'}
-          </h2>
+                {/* KHỐI C: KHÁM LÂM SÀNG, CHẨN ĐOÁN & CHỈ ĐỊNH CLS */}
+                <div className="card his-block his-mobile-step-exam">
+                  <div className="his-block-title">Khám lâm sàng, Chẩn đoán &amp; Chỉ định cận lâm sàng</div>
 
-          <div className="segmented-tabs">
-            <button
-              type="button"
-              className={`segmented-tab ${patientScope === 'day' ? 'active' : ''}`}
-              onClick={() => setPatientScope('day')}
-            >
-              Trong ngày
-            </button>
-            <button
-              type="button"
-              className={`segmented-tab ${patientScope === 'all' ? 'active' : ''}`}
-              onClick={() => setPatientScope('all')}
-            >
-              Tất cả
-            </button>
-          </div>
-        </div>
-
-        {activeAppointments.length === 0 ? (
-          <div className="empty-box">
-            {patientScope === 'day'
-              ? `Chưa có bệnh nhân đặt lịch trong ngày ${formatDateVN(selectedDate)}.`
-              : 'Chưa có bệnh nhân đặt lịch.'}
-          </div>
-        ) : (
-          <div className="table-wrap">
-            <table className="clean-table">
-                <thead>
-                  <tr>
-                    <th>Khung giờ</th>
-                    <th>Bệnh nhân (Tuổi / Cân nặng)</th>
-                    <th>Triệu chứng &amp; Dị ứng</th>
-                    <th>Trạng thái</th>
-                    <th style={{ textAlign: 'right' }}>Thao tác</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {activeAppointments.map((app) => {
-                    const isCompleted = app.status === 'COMPLETED';
-                    const isPending = isPendingStatus(app.status);
-                    const isBusy = busyAppointmentId === app.appoinments_id;
-                    const existingRecord = findExistingRecord(app);
-                    const patientDisplay =
-                      app.patientName ||
-                      app.user?.full_name ||
-                      app.user?.username ||
-                      'Bệnh nhân';
-
-                    return (
-                      <tr key={app.appoinments_id}>
-                        <td data-label="Khung giờ" className="code-cell">
-                          {formatTimeShort(app.startTime)} • {formatDateVN(app.date)}
-                        </td>
-                        <td data-label="Bệnh nhân">
-                          <div><strong>{patientDisplay}</strong></div>
-                          <div className="td-muted">
-                            Tuổi: {formatPatientAge(app)}
-                            {app.patientWeightKg != null ? ` · Nặng: ${app.patientWeightKg} kg` : ''}
-                          </div>
-                        </td>
-                        <td data-label="Triệu chứng & Dị ứng" className="symptom-cell">
-                          <div>{app.reason || 'Không có mô tả'}</div>
-                          {app.emergencyWarning && (
-                            <div style={{ marginTop: '4px' }}>
-                              <span className="emergency-badge">
-                                <AlertTriangle size={12} />
-                                <span>
-                                  Cảnh báo nguy hiểm
-                                  {app.emergencySymptoms ? `: ${app.emergencySymptoms}` : ''}
-                                </span>
-                              </span>
-                            </div>
-                          )}
-                          {app.patientAllergies && (
-                            <div style={{ marginTop: '4px' }}>
-                              <span className="allergy-badge">
-                                Dị ứng: {app.patientAllergies}
-                              </span>
-                            </div>
-                          )}
-                        </td>
-                        <td data-label="Trạng thái">
-                          <div>{renderAppointmentStatusBadge(app.status)}</div>
-                          {existingRecord?.followUpDate && (
-                            <div className="td-muted" style={{ marginTop: '4px' }}>
-                              Tái khám: <strong>{formatDateVN(existingRecord.followUpDate)}</strong>
-                            </div>
-                          )}
-                        </td>
-                        <td className="actions-cell">
-                          {app.childProfileId != null && (
+                  <div className="form-stack" style={{ gap: '12px' }}>
+                    <div className="form-field">
+                      <label className="form-label" htmlFor="hisReasonInput">
+                        Lý do khám / Triệu chứng lâm sàng
+                      </label>
+                      <input
+                        id="hisReasonInput"
+                        type="text"
+                        className="form-control"
+                        value={examForm.reason}
+                        onChange={(e) => updateExamField({ reason: e.target.value })}
+                        placeholder="Chọn nhanh triệu chứng bên dưới hoặc nhập mô tả..."
+                      />
+                      {catalogSymptomChips.length > 0 && (
+                        <div className="his-quick-chips">
+                          {catalogSymptomChips.slice(0, 14).map((sym) => (
                             <button
+                              key={sym}
                               type="button"
-                              className="btn btn-secondary btn-sm"
+                              className={`his-chip ${
+                                stripAccentsAndLower(examForm.reason).includes(stripAccentsAndLower(sym))
+                                  ? 'active'
+                                  : ''
+                              }`}
+                              onClick={() => {
+                                const current = examForm.reason.trim();
+                                const next = current
+                                  ? stripAccentsAndLower(current).includes(stripAccentsAndLower(sym))
+                                    ? current
+                                    : `${current}, ${sym}`
+                                  : sym;
+                                updateExamField({ reason: next });
+                              }}
+                            >
+                              + {sym}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="his-diag-row">
+                      <div className="form-field" style={{ flex: 2 }}>
+                        <label className="form-label" htmlFor="hisDiagInput">Chẩn đoán chính *</label>
+                        <input
+                          id="hisDiagInput"
+                          type="text"
+                          list="hisDiseaseSuggestions"
+                          className="form-control"
+                          value={examForm.diagnosis}
+                          onChange={(e) => updateExamField({ diagnosis: e.target.value })}
+                          placeholder="Chọn từ danh mục bệnh hoặc gõ chẩn đoán chính..."
+                        />
+                        <datalist id="hisDiseaseSuggestions">
+                          {catalogDiseaseSuggestions.map((d) => (
+                            <option key={d.id} value={d.name}>
+                              {d.department}
+                            </option>
+                          ))}
+                        </datalist>
+                      </div>
+
+                      <div className="form-field" style={{ flex: 1, maxWidth: '170px' }}>
+                        <label className="form-label" htmlFor="hisIcdInput">Mã ICD-10</label>
+                        <input
+                          id="hisIcdInput"
+                          type="text"
+                          className="form-control"
+                          value={examForm.icdCode}
+                          onChange={(e) => updateExamField({ icdCode: e.target.value })}
+                          placeholder="VD: J00, I10..."
+                        />
+                      </div>
+                    </div>
+
+                    {catalogDiseaseSuggestions.length > 0 && (
+                      <div className="his-quick-chips">
+                        {catalogDiseaseSuggestions.map((d) => (
+                          <button
+                            key={d.id}
+                            type="button"
+                            className={`his-chip ${examForm.diagnosis === d.name ? 'active' : ''}`}
+                            onClick={() => updateExamField({ diagnosis: d.name })}
+                          >
+                            {d.name} ({d.department})
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="form-grid-2">
+                      <div className="form-field">
+                        <label className="form-label" htmlFor="hisSecDiagInput">Bệnh kèm theo / Bệnh phụ</label>
+                        <input
+                          id="hisSecDiagInput"
+                          type="text"
+                          className="form-control"
+                          value={examForm.secondaryDiagnosis}
+                          onChange={(e) => updateExamField({ secondaryDiagnosis: e.target.value })}
+                          placeholder="Nhập bệnh kèm theo (nếu có)..."
+                        />
+                      </div>
+
+                      <div className="form-field">
+                        <label className="form-label" htmlFor="hisClinicalNotes">Ghi chú lâm sàng / Khám thực thể</label>
+                        <input
+                          id="hisClinicalNotes"
+                          type="text"
+                          className="form-control"
+                          value={examForm.clinicalNotes}
+                          onChange={(e) => updateExamField({ clinicalNotes: e.target.value })}
+                          placeholder="Họng đỏ, phổi thông khí rõ, bụng mềm..."
+                        />
+                      </div>
+                    </div>
+
+                    <div className="form-field">
+                      <label className="form-label">Chỉ định cận lâm sàng (tùy chọn — không gán giá)</label>
+                      <div className="his-quick-chips" style={{ marginBottom: '6px' }}>
+                        {CLS_PRESETS.map((cls) => {
+                          const checked = examForm.clsSelected.includes(cls);
+                          return (
+                            <button
+                              key={cls}
+                              type="button"
+                              className={`his-chip ${checked ? 'active' : ''}`}
+                              onClick={() => {
+                                const next = checked
+                                  ? examForm.clsSelected.filter((x) => x !== cls)
+                                  : [...examForm.clsSelected, cls];
+                                updateExamField({ clsSelected: next });
+                              }}
+                            >
+                              {checked ? '✓ ' : '+ '}
+                              {cls}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <input
+                        type="text"
+                        className="form-control"
+                        value={examForm.clsNote}
+                        onChange={(e) => updateExamField({ clsNote: e.target.value })}
+                        placeholder="Ghi chú thêm chỉ định cận lâm sàng (nếu có)..."
+                      />
+                    </div>
+                  </div>
+
+                  <div className="his-mobile-next-step">
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-block"
+                      onClick={() => onMobileTabChange?.('rx')}
+                    >
+                      Tiếp: Kê đơn thuốc &amp; Kết thúc →
+                    </button>
+                  </div>
+                </div>
+
+                {/* KHỐI D: KÊ LIỆU TRÌNH THUỐC (PRESCRIPTION BUILDER) */}
+                <div className="card his-block his-mobile-step-rx">
+                  <div className="his-rx-toolbar">
+                    <div>
+                      <div className="his-block-title" style={{ marginBottom: 0 }}>
+                        Kê liệu trình thuốc (Prescription Builder)
+                      </div>
+                    </div>
+
+                    <div className="his-rx-toolbar-actions">
+                      <select
+                        className="form-control his-compact-input"
+                        style={{ width: 'auto' }}
+                        value={examForm.prescriptionSource}
+                        onChange={(e) => updateExamField({ prescriptionSource: e.target.value })}
+                        aria-label="Phân loại nơi mua thuốc"
+                      >
+                        <option value="Toa mua tại quầy">Toa mua tại quầy</option>
+                        <option value="Toa mua ngoài">Toa mua ngoài</option>
+                      </select>
+
+                      <div className="his-days-quick">
+                        <span className="td-muted">Số ngày nhanh:</span>
+                        {[3, 5, 7, 14, 30].map((d) => (
+                          <button
+                            key={d}
+                            type="button"
+                            className="his-chip"
+                            onClick={() => handleApplyDaysToAll(d)}
+                          >
+                            {d}n
+                          </button>
+                        ))}
+                      </div>
+
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={handleAddRxRow}
+                      >
+                        <Plus size={14} />
+                        <span>Thêm thuốc</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className="btn btn-outline-primary btn-sm"
+                        onClick={() => setShowHistoryModal(true)}
+                      >
+                        <History size={14} />
+                        <span>Dùng toa cũ</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className="btn btn-danger-outline btn-sm"
+                        onClick={handleClearRx}
+                      >
+                        <Eraser size={14} />
+                        <span>Xóa hết toa</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {liveAllergyConflicts.length > 0 && (
+                    <div className="inline-alert inline-alert-danger" role="alert" style={{ marginBottom: '12px' }}>
+                      <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                        <div>
+                          <strong>CẢNH BÁO DỊ ỨNG THUỐC:</strong> Toa thuốc có chứa thành phần khớp tiền sử dị ứng (
+                          <strong>{liveAllergyConflicts.join(', ')}</strong>).
+                        </div>
+                        <div style={{ fontSize: '12.5px' }}>{ALLERGY_DISCLAIMER}</div>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 700, cursor: 'pointer' }}>
+                          <input
+                            type="checkbox"
+                            checked={examForm.confirmAllergyOverride}
+                            onChange={(e) =>
+                              updateExamField({ confirmAllergyOverride: e.target.checked })
+                            }
+                          />
+                          <span>Tôi (bác sĩ) đã kiểm tra và xác nhận vẫn kê đơn thuốc này</span>
+                        </label>
+                      </div>
+                    </div>
+                  )}
+
+                  <datalist id="hisUsageSuggestions">
+                    {USAGE_SUGGESTIONS.map((u) => (
+                      <option key={u} value={u} />
+                    ))}
+                  </datalist>
+
+                  <div className="table-wrap">
+                    <table className="his-rx-table">
+                      <thead>
+                        <tr>
+                          <th style={{ minWidth: '175px' }}>Tên thuốc / Hoạt chất</th>
+                          <th style={{ width: '82px' }}>ĐVT</th>
+                          <th style={{ width: '64px' }}>Ngày</th>
+                          <th style={{ width: '58px' }}>Sáng</th>
+                          <th style={{ width: '58px' }}>Trưa</th>
+                          <th style={{ width: '58px' }}>Chiều</th>
+                          <th style={{ width: '58px' }}>Tối</th>
+                          <th style={{ width: '74px' }}>Tổng SL</th>
+                          <th style={{ minWidth: '150px' }}>Cách dùng</th>
+                          <th style={{ width: '40px' }}></th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {examForm.prescriptionItems.map((row) => {
+                          const rowConflict = detectAllergyConflicts(
+                            selectedApp.patientAllergies,
+                            row.drugName
+                          );
+                          return (
+                            <tr key={row.id} className={rowConflict.length > 0 ? 'is-allergy-hit' : ''}>
+                              <td data-label="Tên thuốc">
+                                <input
+                                  type="text"
+                                  className={`form-control his-compact-input ${
+                                    rowConflict.length > 0 ? 'is-abnormal' : ''
+                                  }`}
+                                  value={row.drugName}
+                                  onChange={(e) =>
+                                    handleRxRowChange(row.id, 'drugName', e.target.value)
+                                  }
+                                  placeholder="VD: Paracetamol 500mg"
+                                />
+                                {rowConflict.length > 0 && (
+                                  <div className="his-row-allergy-tag">
+                                    Khớp dị ứng: {rowConflict.join(', ')}
+                                  </div>
+                                )}
+                              </td>
+                              <td data-label="ĐVT">
+                                <select
+                                  className="form-control his-compact-input"
+                                  value={row.unit}
+                                  onChange={(e) => handleRxRowChange(row.id, 'unit', e.target.value)}
+                                >
+                                  {UNIT_OPTIONS.map((u) => (
+                                    <option key={u} value={u}>{u}</option>
+                                  ))}
+                                </select>
+                              </td>
+                              <td data-label="Số ngày">
+                                <input
+                                  type="number"
+                                  min="1"
+                                  max="180"
+                                  className="form-control his-compact-input"
+                                  value={row.days}
+                                  onChange={(e) => handleRxRowChange(row.id, 'days', e.target.value)}
+                                />
+                              </td>
+                              <td data-label="Sáng">
+                                <input
+                                  type="number"
+                                  step="0.5"
+                                  min="0"
+                                  className="form-control his-compact-input"
+                                  value={row.morning}
+                                  onChange={(e) => handleRxRowChange(row.id, 'morning', e.target.value)}
+                                  placeholder="0"
+                                />
+                              </td>
+                              <td data-label="Trưa">
+                                <input
+                                  type="number"
+                                  step="0.5"
+                                  min="0"
+                                  className="form-control his-compact-input"
+                                  value={row.noon}
+                                  onChange={(e) => handleRxRowChange(row.id, 'noon', e.target.value)}
+                                  placeholder="0"
+                                />
+                              </td>
+                              <td data-label="Chiều">
+                                <input
+                                  type="number"
+                                  step="0.5"
+                                  min="0"
+                                  className="form-control his-compact-input"
+                                  value={row.afternoon}
+                                  onChange={(e) =>
+                                    handleRxRowChange(row.id, 'afternoon', e.target.value)
+                                  }
+                                  placeholder="0"
+                                />
+                              </td>
+                              <td data-label="Tối">
+                                <input
+                                  type="number"
+                                  step="0.5"
+                                  min="0"
+                                  className="form-control his-compact-input"
+                                  value={row.evening}
+                                  onChange={(e) =>
+                                    handleRxRowChange(row.id, 'evening', e.target.value)
+                                  }
+                                  placeholder="0"
+                                />
+                              </td>
+                              <td data-label="Tổng SL">
+                                <input
+                                  type="number"
+                                  step="0.5"
+                                  min="0"
+                                  className="form-control his-compact-input"
+                                  value={row.totalQty}
+                                  onChange={(e) =>
+                                    handleRxRowChange(row.id, 'totalQty', e.target.value)
+                                  }
+                                  placeholder="SL"
+                                />
+                              </td>
+                              <td data-label="Cách dùng">
+                                <input
+                                  type="text"
+                                  list="hisUsageSuggestions"
+                                  className="form-control his-compact-input"
+                                  value={row.usage}
+                                  onChange={(e) => handleRxRowChange(row.id, 'usage', e.target.value)}
+                                  placeholder="Uống sau ăn..."
+                                />
+                              </td>
+                              <td className="actions-cell">
+                                <button
+                                  type="button"
+                                  className="btn btn-danger-outline btn-sm"
+                                  onClick={() => handleRemoveRxRow(row.id)}
+                                  title="Xóa dòng"
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {examForm.legacyPrescriptionText && (
+                    <div className="form-field" style={{ marginTop: '10px' }}>
+                      <label className="form-label">Đơn thuốc dạng văn bản (dữ liệu cũ)</label>
+                      <textarea
+                        className="form-control"
+                        value={examForm.legacyPrescriptionText}
+                        onChange={(e) =>
+                          updateExamField({
+                            legacyPrescriptionText: e.target.value,
+                            confirmAllergyOverride: false,
+                          })
+                        }
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* KHỐI E: PHƯƠNG PHÁP ĐIỀU TRỊ, XỬ TRÍ & TÁI KHÁM */}
+                <div className="card his-block his-mobile-step-rx">
+                  <div className="his-block-title">Phương pháp điều trị, Xử trí &amp; Tái khám</div>
+                  <div className="form-stack" style={{ gap: '12px' }}>
+                    <div className="form-grid-2">
+                      <div className="form-field">
+                        <label className="form-label" htmlFor="hisTreatmentInput">Phương pháp điều trị</label>
+                        <input
+                          id="hisTreatmentInput"
+                          type="text"
+                          className="form-control"
+                          value={examForm.treatment}
+                          onChange={(e) => updateExamField({ treatment: e.target.value })}
+                          placeholder="Điều trị nội khoa ngoại trú, nghỉ ngơi..."
+                        />
+                      </div>
+
+                      <div className="form-field">
+                        <label className="form-label" htmlFor="hisDispositionSelect">Hướng xử trí</label>
+                        <select
+                          id="hisDispositionSelect"
+                          className="form-control"
+                          value={examForm.disposition}
+                          onChange={(e) => updateExamField({ disposition: e.target.value })}
+                        >
+                          <option value="Cấp toa cho về">Cấp toa cho về</option>
+                          <option value="Hẹn tái khám">Hẹn tái khám</option>
+                          <option value="Chuyển tuyến / Nhập viện">Chuyển tuyến / Nhập viện</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="form-field">
+                      <label className="form-label" htmlFor="hisAdviceInput">
+                        Lời dặn bác sĩ (ăn uống, dấu hiệu cần tái khám ngay)
+                      </label>
+                      <textarea
+                        id="hisAdviceInput"
+                        className="form-control"
+                        style={{ minHeight: '66px' }}
+                        value={examForm.note}
+                        onChange={(e) => updateExamField({ note: e.target.value })}
+                        placeholder="Uống đủ nước, theo dõi nhiệt độ. Tái khám ngay nếu sốt cao liên tục hoặc khó thở..."
+                      />
+                    </div>
+
+                    <div className="form-grid-2">
+                      <div className="form-field">
+                        <label className="form-label" htmlFor="hisFollowUpDate">
+                          Ngày hẹn tái khám (tự đồng bộ nhắc email)
+                        </label>
+                        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                          <input
+                            id="hisFollowUpDate"
+                            type="date"
+                            className="form-control"
+                            style={{ flex: 1, minWidth: '150px' }}
+                            min={selectedApp.date || getTodayVN()}
+                            value={examForm.followUpDate}
+                            onChange={(e) =>
+                              updateExamField({
+                                followUpDate: e.target.value,
+                                disposition: e.target.value ? 'Hẹn tái khám' : examForm.disposition,
+                              })
+                            }
+                          />
+                          {[3, 7, 14, 30].map((d) => (
+                            <button
+                              key={d}
+                              type="button"
+                              className="his-chip"
                               onClick={() =>
-                                setVaccinationChild({
-                                  id: app.childProfileId,
-                                  name: patientDisplay,
+                                updateExamField({
+                                  followUpDate: addDaysToISO(selectedApp.date || getTodayVN(), d),
+                                  disposition: 'Hẹn tái khám',
                                 })
                               }
                             >
-                              <Syringe size={13} />
-                              <span>Lịch tiêm</span>
+                              +{d} ngày
                             </button>
-                          )}
-                          {(app.user?.user_id || app.patient_id) && (
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              onClick={() =>
-                                handleOpenPatientMetrics(
-                                  app.user?.user_id || app.patient_id,
-                                  patientDisplay
-                                )
-                              }
-                            >
-                              <Activity size={13} />
-                              <span>Chỉ số HA/ĐH</span>
-                            </button>
-                          )}
-                          {isPending ? (
-                            <>
-                              <button
-                                type="button"
-                                className="btn btn-primary btn-sm"
-                                disabled={isBusy}
-                                onClick={() => handleConfirmAppointment(app.appoinments_id)}
-                              >
-                                Xác nhận lịch khám
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-danger-outline btn-sm"
-                                disabled={isBusy}
-                                onClick={() => handleRejectAppointment(app.appoinments_id)}
-                              >
-                                Từ chối
-                              </button>
-                            </>
-                          ) : isCompleted ? (
-                            <>
-                              <button
-                                type="button"
-                                className="btn btn-outline-primary btn-sm"
-                                onClick={() => handleOpenExamModal(app)}
-                              >
-                                Xem / Sửa phiếu khám
-                              </button>
-                              {existingRecord && (
-                                <button
-                                  type="button"
-                                  className="btn btn-secondary btn-sm"
-                                  onClick={() =>
-                                    setPrintContext({ record: existingRecord, appointment: app })
-                                  }
-                                >
-                                  <Printer size={13} />
-                                  <span>In Đơn / Phiếu thu</span>
-                                </button>
-                              )}
-                            </>
-                          ) : (
-                            <>
-                              <button
-                                type="button"
-                                className="btn btn-primary btn-sm"
-                                disabled={isBusy}
-                                onClick={() => handleOpenExamModal(app)}
-                              >
-                                Lập phiếu khám
-                              </button>
-                              {existingRecord && (
-                                <button
-                                  type="button"
-                                  className="btn btn-secondary btn-sm"
-                                  onClick={() =>
-                                    setPrintContext({ record: existingRecord, appointment: app })
-                                  }
-                                >
-                                  <Printer size={13} />
-                                  <span>In</span>
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                className="btn btn-outline-primary btn-sm"
-                                disabled={isBusy}
-                                onClick={() => handleCompleteAppointment(app.appoinments_id)}
-                              >
-                                Khám xong
-                              </button>
-                            </>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-            </table>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="form-field">
+                        <label className="form-label" htmlFor="hisFollowUpNote">Ghi chú tái khám</label>
+                        <input
+                          id="hisFollowUpNote"
+                          type="text"
+                          className="form-control"
+                          value={examForm.followUpNote}
+                          onChange={(e) => updateExamField({ followUpNote: e.target.value })}
+                          placeholder="Mang theo kết quả xét nghiệm / đo lại huyết áp..."
+                        />
+                      </div>
+                    </div>
+
+                    <div className="form-grid-2">
+                      <div className="form-field">
+                        <label className="form-label" htmlFor="hisExamFee">
+                          Phí khám (VNĐ — để trống nếu chưa thu)
+                        </label>
+                        <input
+                          id="hisExamFee"
+                          type="number"
+                          min="0"
+                          step="1000"
+                          className="form-control"
+                          value={examForm.examFee}
+                          onChange={(e) => updateExamField({ examFee: e.target.value })}
+                          placeholder="Chỉ nhập khi thu trực tiếp"
+                        />
+                      </div>
+
+                      <div className="form-field">
+                        <label className="form-label" htmlFor="hisMedFee">
+                          Tiền thuốc (VNĐ — để trống nếu chưa tính)
+                        </label>
+                        <input
+                          id="hisMedFee"
+                          type="number"
+                          min="0"
+                          step="1000"
+                          className="form-control"
+                          value={examForm.medicineFee}
+                          onChange={(e) => updateExamField({ medicineFee: e.target.value })}
+                          placeholder="Chỉ nhập khi tính tiền thuốc"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* THANH NÚT HÀNH ĐỘNG CỐ ĐỊNH DƯỚI CÙNG */}
+                <div className="his-sticky-footer his-mobile-step-rx">
+                  <div className="td-muted">
+                    {isDirty
+                      ? 'Có thay đổi chưa lưu'
+                      : examForm.medical_recordId
+                      ? `Đã lưu phiếu #MED-${examForm.medical_recordId} (${
+                          examForm.recordStatus === 'DRAFT' ? 'Bản nháp' : 'Hoàn chỉnh'
+                        })`
+                      : 'Phiếu khám mới'}
+                  </div>
+                  <div className="his-footer-actions">
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={savingExam}
+                      onClick={() => handleSaveRecord('DRAFT')}
+                    >
+                      <Save size={15} />
+                      <span>Lưu nháp</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="btn btn-outline-primary btn-sm"
+                      onClick={handleOpenPrintPreview}
+                    >
+                      <Printer size={15} />
+                      <span>In đơn thuốc &amp; Phiếu hẹn</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={savingExam}
+                      onClick={() => handleSaveRecord('FINAL')}
+                    >
+                      <CheckCircle2 size={15} />
+                      <span>{savingExam ? 'Đang lưu...' : 'Hoàn tất khám'}</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </section>
+        </div>
+        </>
+      )}
+
+      {/* ==================== TAB 2: QUẢN LÝ KHUNG GIỜ (SLOT) ==================== */}
+      {workspaceTab === 'slots' && (
+        <section className="card">
+          <div className="card-header">
+            <h2 className="card-title">Khung giờ làm việc ({formatDateVN(selectedDate)})</h2>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+              <input
+                type="date"
+                className="form-control"
+                style={{ width: '165px', height: '36px' }}
+                value={selectedDate}
+                onChange={(e) => setSelectedDate(e.target.value)}
+                aria-label="Chọn ngày làm việc"
+              />
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  setAddSlotForm({
+                    workdate: selectedDate || getTodayVN(),
+                    startShift: '08:00',
+                    endShift: '17:00',
+                    durationMinutes: 60,
+                  });
+                  setShowAddSlotModal(true);
+                }}
+                disabled={!doctorId}
+              >
+                <Plus size={15} />
+                <span>Thêm nhanh khung giờ</span>
+              </button>
+            </div>
           </div>
-        )}
-      </section>
+
+          {loading && daySlots.length === 0 ? (
+            <div className="empty-box">Đang tải danh sách khung giờ...</div>
+          ) : daySlots.length === 0 ? (
+            <div className="empty-box">
+              Chưa có khung giờ nào trong ngày {formatDateVN(selectedDate)}. Bấm{' '}
+              <strong>Thêm nhanh khung giờ</strong> để mở lịch tiếp nhận bệnh nhân.
+            </div>
+          ) : (
+            <div className="doctor-slots-grid">
+              {daySlots.map((slot) => {
+                const id = slot.DoctorSlot_Id || slot.doctorSlot_Id || slot.id;
+                const isBooked = slot.book === true;
+                const isLocked = slot.active === false;
+                const matchedApp = findActiveAppointmentForSlot(slot);
+                const completedCount = countCompletedForSlot(slot);
+                const isPendingApp = matchedApp && isPendingStatus(matchedApp.status);
+
+                return (
+                  <div
+                    key={id}
+                    className={`doctor-slot-card ${
+                      isBooked ? 'is-booked' : isLocked ? 'is-locked' : ''
+                    }`}
+                  >
+                    <div className="doctor-slot-top">
+                      <span className="slot-time">
+                        {formatTimeShort(slot.startTime)} - {formatTimeShort(slot.endTime)}
+                      </span>
+                      {isLocked ? (
+                        <span className="badge badge-neutral">Đã khóa</span>
+                      ) : isPendingApp ? (
+                        <span className="badge badge-empty">Chờ xác nhận</span>
+                      ) : isBooked ? (
+                        <span className="badge badge-confirmed">Đã tiếp nhận</span>
+                      ) : (
+                        <span className="badge badge-completed">Có thể nhận lịch</span>
+                      )}
+                    </div>
+
+                    <div className="doctor-slot-bottom" style={{ flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
+                        {isBooked
+                          ? matchedApp
+                            ? `BN: ${matchedApp.patientName || matchedApp.user?.username || 'Đã đặt'}`
+                            : 'Đã có bệnh nhân đặt'
+                          : completedCount > 0
+                          ? `Đã khám ${completedCount} ca • Sẵn sàng nhận lịch`
+                          : 'Trống • Sẵn sàng nhận lịch'}
+                      </span>
+
+                      {!isBooked && !isLocked && (
+                        <button
+                          type="button"
+                          className="btn btn-danger-outline btn-sm"
+                          onClick={() => handleLockSlot(id)}
+                          title="Khóa slot bận"
+                        >
+                          <Lock size={13} />
+                          <span>Khóa slot</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* ==================== MODAL THÊM NHANH KHUNG GIỜ ==================== */}
       {showAddSlotModal && (
@@ -880,8 +2407,7 @@ export default function DoctorSection({ currentUser, showToast }) {
               <h3 className="modal-title">Thêm khung giờ khám</h3>
               <button
                 type="button"
-                className="input-icon-btn"
-                style={{ position: 'static' }}
+                className="modal-close"
                 onClick={() => setShowAddSlotModal(false)}
                 aria-label="Đóng"
               >
@@ -892,9 +2418,7 @@ export default function DoctorSection({ currentUser, showToast }) {
             <form onSubmit={handleCreateSlots} className="form-stack">
               <div className="form-grid-2">
                 <div className="form-field">
-                  <label className="form-label" htmlFor="slotWorkDate">
-                    Ngày làm việc
-                  </label>
+                  <label className="form-label" htmlFor="slotWorkDate">Ngày làm việc</label>
                   <input
                     id="slotWorkDate"
                     type="date"
@@ -908,9 +2432,7 @@ export default function DoctorSection({ currentUser, showToast }) {
                 </div>
 
                 <div className="form-field">
-                  <label className="form-label" htmlFor="slotDuration">
-                    Khoảng cách mỗi khung giờ
-                  </label>
+                  <label className="form-label" htmlFor="slotDuration">Thời lượng mỗi ca</label>
                   <select
                     id="slotDuration"
                     className="form-control"
@@ -933,9 +2455,7 @@ export default function DoctorSection({ currentUser, showToast }) {
 
               <div className="form-grid-2">
                 <div className="form-field">
-                  <label className="form-label" htmlFor="slotStartShift">
-                    Giờ bắt đầu
-                  </label>
+                  <label className="form-label" htmlFor="slotStartShift">Giờ bắt đầu</label>
                   <input
                     id="slotStartShift"
                     type="time"
@@ -949,9 +2469,7 @@ export default function DoctorSection({ currentUser, showToast }) {
                 </div>
 
                 <div className="form-field">
-                  <label className="form-label" htmlFor="slotEndShift">
-                    Giờ kết thúc
-                  </label>
+                  <label className="form-label" htmlFor="slotEndShift">Giờ kết thúc</label>
                   <input
                     id="slotEndShift"
                     type="time"
@@ -987,236 +2505,162 @@ export default function DoctorSection({ currentUser, showToast }) {
         </div>
       )}
 
-      {/* ==================== MODAL LẬP PHIẾU KHÁM ==================== */}
-      {examTarget && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true">
-          <div className="modal-box">
+      {/* ==================== MODAL LỊCH SỬ KHÁM & DÙNG TOA CŨ (PHẦN 2) ==================== */}
+      {showHistoryModal && selectedApp && (
+        <PatientHistoryModal
+          appointment={selectedApp}
+          onClose={() => setShowHistoryModal(false)}
+          onLoadPrescription={handleLoadOldPrescription}
+          showToast={showToast}
+        />
+      )}
+
+      {/* ==================== DRAWER HỒ SƠ BÉ & TIÊM CHỦNG (KHÔNG MẤT FORM) ==================== */}
+      {childDrawer && (
+        <div className="his-drawer-backdrop" role="dialog" aria-modal="true">
+          <div className="his-child-drawer">
             <div className="modal-header">
-              <h3 className="modal-title">
-                Lập phiếu khám • #MED-{examTarget.appoinments_id}
+              <h3 className="modal-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <Baby size={18} color="#0284C7" />
+                <span>Hồ sơ bé &amp; Tiêm chủng</span>
               </h3>
               <button
                 type="button"
-                className="input-icon-btn"
-                style={{ position: 'static' }}
-                onClick={() => setExamTarget(null)}
+                className="modal-close"
+                onClick={() => setChildDrawer(null)}
                 aria-label="Đóng"
               >
                 <X size={18} />
               </button>
             </div>
 
-            <div
-              className="record-detail-item"
-              style={{ marginBottom: '14px' }}
-            >
-              <div className="record-detail-label">Thông tin tiếp nhận lâm sàng</div>
-              <div className="record-detail-value">
-                <strong>
-                  {examTarget.patientName ||
-                    examTarget.user?.full_name ||
-                    examTarget.user?.username ||
-                    'Bệnh nhân'}
-                </strong>{' '}
-                • Tuổi: <strong>{formatPatientAge(examTarget)}</strong>
-                {examTarget.patientWeightKg != null && (
-                  <> • Cân nặng: <strong>{examTarget.patientWeightKg} kg</strong></>
+            {childDrawer.loading ? (
+              <div className="empty-box">Đang tải hồ sơ bé...</div>
+            ) : (
+              <div className="form-stack" style={{ gap: '14px' }}>
+                {childDrawer.profile && (
+                  <div className="record-detail-item">
+                    <div className="record-detail-label">Thông tin bé</div>
+                    <div className="record-detail-value">
+                      <strong>{childDrawer.profile.fullName}</strong> ({childDrawer.profile.ageDisplay || '--'} •{' '}
+                      {childDrawer.profile.gender || '--'})
+                      <br />
+                      Ngày sinh: {formatDateVN(childDrawer.profile.dateOfBirth)} • Cân nặng:{' '}
+                      <strong>
+                        {childDrawer.profile.weightKg != null
+                          ? `${childDrawer.profile.weightKg} kg`
+                          : 'Chưa cập nhật'}
+                      </strong>
+                      <br />
+                      Dị ứng: {childDrawer.profile.allergies || 'Không ghi nhận'}
+                      {childDrawer.profile.vaccinationNote && (
+                        <>
+                          <br />
+                          Ghi chú tiêm: {childDrawer.profile.vaccinationNote}
+                        </>
+                      )}
+                    </div>
+                  </div>
                 )}
-                <br />
-                Lịch hẹn #{examTarget.appoinments_id} • {formatTimeShort(examTarget.startTime)} ({formatDateVN(examTarget.date)})
-                <br />
-                Triệu chứng đã khai: {examTarget.reason || 'Không ghi chú'}
-                <br />
-                Tiền sử dị ứng:{' '}
-                {examTarget.patientAllergies ? (
-                  <strong style={{ color: '#B91C1C' }}>{examTarget.patientAllergies}</strong>
-                ) : (
-                  'Không ghi nhận'
-                )}
-              </div>
-            </div>
 
-            {examTarget.emergencyWarning && (
-              <div className="inline-alert inline-alert-danger" style={{ marginBottom: '14px' }}>
-                <AlertTriangle size={17} style={{ flexShrink: 0, marginTop: '2px' }} />
+                <form onSubmit={handleAddDrawerVaccination} className="record-detail-item">
+                  <div className="record-detail-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <Syringe size={13} />
+                    <span>Thêm mũi tiêm mới</span>
+                  </div>
+                  <div className="form-grid-2" style={{ gap: '8px', marginTop: '8px' }}>
+                    <input
+                      type="text"
+                      className="form-control his-compact-input"
+                      placeholder="Tên vắc-xin *"
+                      value={newVacForm.vaccineName}
+                      onChange={(e) =>
+                        setNewVacForm({ ...newVacForm, vaccineName: e.target.value })
+                      }
+                      required
+                    />
+                    <input
+                      type="text"
+                      className="form-control his-compact-input"
+                      placeholder="Mũi / Liều"
+                      value={newVacForm.doseNumber}
+                      onChange={(e) =>
+                        setNewVacForm({ ...newVacForm, doseNumber: e.target.value })
+                      }
+                    />
+                    <input
+                      type="date"
+                      className="form-control his-compact-input"
+                      value={newVacForm.scheduledDate}
+                      onChange={(e) =>
+                        setNewVacForm({ ...newVacForm, scheduledDate: e.target.value })
+                      }
+                      aria-label="Ngày dự kiến"
+                    />
+                    <select
+                      className="form-control his-compact-input"
+                      value={newVacForm.status}
+                      onChange={(e) =>
+                        setNewVacForm({ ...newVacForm, status: e.target.value })
+                      }
+                    >
+                      <option value="PLANNED">Dự kiến tiêm</option>
+                      <option value="DONE">Đã tiêm</option>
+                    </select>
+                  </div>
+                  <div style={{ marginTop: '8px', display: 'flex', justifyContent: 'flex-end' }}>
+                    <button type="submit" className="btn btn-primary btn-sm" disabled={savingVac}>
+                      <FilePlus2 size={13} />
+                      <span>{savingVac ? 'Đang lưu...' : 'Thêm mũi tiêm'}</span>
+                    </button>
+                  </div>
+                </form>
+
                 <div>
-                  <strong>Cảnh báo dấu hiệu nguy hiểm:</strong>{' '}
-                  {examTarget.emergencySymptoms || 'Có triệu chứng cảnh báo cấp cứu'}
+                  <div className="his-block-title">
+                    Các mũi tiêm đã ghi nhận ({childDrawer.vaccinations.length})
+                  </div>
+                  {childDrawer.vaccinations.length === 0 ? (
+                    <div className="empty-box">Chưa có mũi tiêm nào được ghi nhận.</div>
+                  ) : (
+                    <div className="form-stack" style={{ gap: '8px' }}>
+                      {childDrawer.vaccinations.map((v) => (
+                        <div key={v.id} className="record-detail-item" style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', alignItems: 'center' }}>
+                          <div>
+                            <strong>{v.vaccineName}</strong>
+                            {v.doseNumber ? ` (${v.doseNumber})` : ''}
+                            <div className="td-muted">
+                              Dự kiến: {formatDateVN(v.scheduledDate)} • Đã tiêm: {formatDateVN(v.administeredDate)}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className={`btn btn-sm ${
+                              v.status === 'DONE' ? 'btn-secondary' : 'btn-outline-primary'
+                            }`}
+                            onClick={() => handleToggleDrawerVaccination(v)}
+                          >
+                            {v.status === 'DONE' ? 'Đã tiêm ✓' : 'Đánh dấu đã tiêm'}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             )}
-
-            <form onSubmit={handleSaveExamRecord} className="form-stack">
-              <div className="form-field">
-                <label className="form-label" htmlFor="examDiagnosis">
-                  Chẩn đoán *
-                </label>
-                <input
-                  id="examDiagnosis"
-                  type="text"
-                  className="form-control"
-                  value={examForm.diagnosis}
-                  onChange={(e) =>
-                    setExamForm({ ...examForm, diagnosis: e.target.value })
-                  }
-                  placeholder="Nhập kết luận chẩn đoán..."
-                  required
-                />
-              </div>
-
-              <div className="form-field">
-                <label className="form-label" htmlFor="examPrescription">
-                  Đơn thuốc *
-                </label>
-                <textarea
-                  id="examPrescription"
-                  className="form-control"
-                  value={examForm.prescription}
-                  onChange={(e) =>
-                    setExamForm({
-                      ...examForm,
-                      prescription: e.target.value,
-                      confirmAllergyOverride: false,
-                    })
-                  }
-                  placeholder="Tên thuốc, liều lượng và cách dùng..."
-                  required
-                />
-              </div>
-
-              {liveAllergyConflicts.length > 0 && (
-                <div className="inline-alert inline-alert-danger" role="alert">
-                  <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                    <div>
-                      <strong>CẢNH BÁO DỊ ỨNG THUỐC:</strong> Đơn thuốc có chứa thành phần khớp với
-                      tiền sử dị ứng (<strong>{liveAllergyConflicts.join(', ')}</strong>).
-                    </div>
-                    <div style={{ fontSize: '12.5px' }}>{ALLERGY_DISCLAIMER}</div>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 700, cursor: 'pointer' }}>
-                      <input
-                        type="checkbox"
-                        checked={examForm.confirmAllergyOverride}
-                        onChange={(e) =>
-                          setExamForm({
-                            ...examForm,
-                            confirmAllergyOverride: e.target.checked,
-                          })
-                        }
-                      />
-                      <span>Tôi (bác sĩ) đã kiểm tra và xác nhận vẫn lưu đơn thuốc này</span>
-                    </label>
-                  </div>
-                </div>
-              )}
-
-              <div className="form-grid-2">
-                <div className="form-field">
-                  <label className="form-label" htmlFor="examFollowUpDate">
-                    Ngày tái khám (không bắt buộc)
-                  </label>
-                  <input
-                    id="examFollowUpDate"
-                    type="date"
-                    className="form-control"
-                    min={examTarget.date || getTodayISO()}
-                    value={examForm.followUpDate}
-                    onChange={(e) =>
-                      setExamForm({ ...examForm, followUpDate: e.target.value })
-                    }
-                  />
-                </div>
-
-                <div className="form-field">
-                  <label className="form-label" htmlFor="examFeeInput">
-                    Phí khám (VNĐ - để trống nếu chưa thu)
-                  </label>
-                  <input
-                    id="examFeeInput"
-                    type="number"
-                    min="0"
-                    step="1000"
-                    className="form-control"
-                    value={examForm.examFee}
-                    onChange={(e) =>
-                      setExamForm({ ...examForm, examFee: e.target.value })
-                    }
-                    placeholder="Nhập phí khám nếu có"
-                  />
-                </div>
-              </div>
-
-              <div className="form-field">
-                <label className="form-label" htmlFor="medicineFeeInput">
-                  Tiền thuốc (VNĐ - để trống nếu chưa tính)
-                </label>
-                <input
-                  id="medicineFeeInput"
-                  type="number"
-                  min="0"
-                  step="1000"
-                  className="form-control"
-                  value={examForm.medicineFee}
-                  onChange={(e) =>
-                    setExamForm({ ...examForm, medicineFee: e.target.value })
-                  }
-                  placeholder="Nhập tiền thuốc nếu có"
-                />
-              </div>
-
-              <div className="form-field">
-                <label className="form-label" htmlFor="examNote">
-                  Lời dặn
-                </label>
-                <textarea
-                  id="examNote"
-                  className="form-control"
-                  value={examForm.note}
-                  onChange={(e) =>
-                    setExamForm({ ...examForm, note: e.target.value })
-                  }
-                  placeholder="Hướng dẫn sinh hoạt, theo dõi tại nhà..."
-                />
-              </div>
-
-              <div className="modal-footer">
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => setExamTarget(null)}
-                  disabled={savingExam}
-                >
-                  Đóng
-                </button>
-                <button
-                  type="submit"
-                  className="btn btn-primary btn-sm"
-                  disabled={savingExam}
-                >
-                  {savingExam ? 'Đang lưu...' : 'Lưu phiếu khám'}
-                </button>
-              </div>
-            </form>
           </div>
         </div>
       )}
 
-      {vaccinationChild && (
-        <ChildVaccinationModal
-          childId={vaccinationChild.id}
-          childName={vaccinationChild.name}
-          onClose={() => setVaccinationChild(null)}
-          showToast={showToast}
-        />
-      )}
-
+      {/* ==================== MODAL CHỈ SỐ HUYẾT ÁP / ĐƯỜNG HUYẾT ==================== */}
       {patientMetricsModal && (
         <div className="modal-backdrop" role="dialog" aria-modal="true">
           <div className="modal-card" style={{ maxWidth: '640px' }}>
             <div className="modal-header">
               <h3 className="modal-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <Activity size={18} color="#0284C7" />
-                <span>Chỉ số sức khỏe • {patientMetricsModal.patientName}</span>
+                <span>Lịch sử huyết áp &amp; đường huyết • {patientMetricsModal.patientName}</span>
               </h3>
               <button
                 type="button"
@@ -1250,14 +2694,18 @@ export default function DoctorSection({ currentUser, showToast }) {
                           {m.measuredAt ? String(m.measuredAt).replace('T', ' ').slice(0, 16) : '--'}
                         </td>
                         <td data-label="Huyết áp">
-                          {m.systolicBp != null && m.diastolicBp != null
-                            ? <strong>{m.systolicBp}/{m.diastolicBp} mmHg</strong>
-                            : '--'}
+                          {m.systolicBp != null && m.diastolicBp != null ? (
+                            <strong>{m.systolicBp}/{m.diastolicBp} mmHg</strong>
+                          ) : (
+                            '--'
+                          )}
                         </td>
                         <td data-label="Đường huyết">
-                          {m.bloodSugar != null
-                            ? <strong>{m.bloodSugar} {m.bloodSugarUnit || 'mg/dL'}</strong>
-                            : '--'}
+                          {m.bloodSugar != null ? (
+                            <strong>{m.bloodSugar} {m.bloodSugarUnit || 'mg/dL'}</strong>
+                          ) : (
+                            '--'
+                          )}
                         </td>
                         <td data-label="Ghi chú">
                           <div>{m.measurementContext || '--'}</div>

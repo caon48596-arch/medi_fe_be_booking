@@ -2,6 +2,7 @@ package com.emedical.booking.entity;
 
 import java.io.Serializable;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
@@ -91,4 +92,13 @@ public class Appoinment implements Serializable {
     private LocalTime startTime;
     private boolean active;
     private boolean reminderSent;
+
+    @Column(name = "checked_in_at")
+    private LocalDateTime checkedInAt;
+
+    @Column(name = "exam_started_at")
+    private LocalDateTime examStartedAt;
+
+    @Column(name = "completed_at")
+    private LocalDateTime completedAt;
 }

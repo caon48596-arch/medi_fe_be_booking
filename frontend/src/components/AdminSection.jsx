@@ -1,6 +1,20 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { RefreshCw, Plus, Lock, Unlock, Trash2, Edit3, X, AlertTriangle, FolderTree } from 'lucide-react';
-import { adminApi } from '../services/api';
+import {
+  RefreshCw,
+  Plus,
+  Lock,
+  Unlock,
+  Trash2,
+  Edit3,
+  X,
+  AlertTriangle,
+  FolderTree,
+  LayoutDashboard,
+  Users,
+  CalendarCheck,
+  UserCheck,
+} from 'lucide-react';
+import { adminApi, userApi } from '../services/api';
 
 const SPECIALTY_OPTIONS = ['Nội tổng quát', 'Nhi'];
 
@@ -25,8 +39,25 @@ const formatTimeShort = (timeStr) => {
   return String(timeStr).slice(0, 5);
 };
 
-export default function AdminSection({ currentUser, showToast }) {
-  const [activeTab, setActiveTab] = useState('doctors'); // 'doctors' | 'appointments' | 'catalog'
+export default function AdminSection({ currentUser, showToast, activeTab: controlledTab, onTabChange }) {
+  const [internalTab, setInternalTab] = useState('overview'); // 'overview' | 'doctors' | 'appointments' | 'patients' | 'catalog'
+  const activeTab = controlledTab || internalTab;
+  const setActiveTab = (nextTab) => {
+    setInternalTab(nextTab);
+    onTabChange?.(nextTab);
+  };
+  const [density, setDensity] = useState(() => {
+    const saved = localStorage.getItem('EMEDICAL_UI_DENSITY');
+    return saved === 'compact' ? 'compact' : 'comfortable';
+  });
+  const handleToggleDensity = (next) => {
+    setDensity(next);
+    localStorage.setItem('EMEDICAL_UI_DENSITY', next);
+  };
+
+  // Patients state
+  const [users, setUsers] = useState([]);
+  const [loadingUsers, setLoadingUsers] = useState(false);
 
   // Doctors state
   const [doctors, setDoctors] = useState([]);
@@ -71,8 +102,21 @@ export default function AdminSection({ currentUser, showToast }) {
   useEffect(() => {
     loadDoctors();
     loadAppointments();
+    loadUsers();
     loadCatalog();
   }, []);
+
+  const loadUsers = async () => {
+    setLoadingUsers(true);
+    try {
+      const res = await userApi.getAllUsers();
+      setUsers(Array.isArray(res.data) ? res.data : []);
+    } catch {
+      setUsers([]);
+    } finally {
+      setLoadingUsers(false);
+    }
+  };
 
   const loadCatalog = async () => {
     setLoadingCatalog(true);
@@ -422,45 +466,131 @@ export default function AdminSection({ currentUser, showToast }) {
   };
 
   return (
-    <div className="page-stack">
+    <div className={`page-stack ${density === 'compact' ? 'his-density-compact' : ''}`}>
       <div className="page-header">
         <div>
           <h1 className="page-title">Quản trị phòng khám</h1>
           <p className="page-subtitle">
-            Xin chào <strong>{currentUser}</strong> — Quản lý đội ngũ bác sĩ và toàn bộ lịch hẹn
+            Xin chào <strong>{currentUser}</strong> — Quản lý bác sĩ, bệnh nhân, lịch hẹn &amp; danh mục
           </p>
         </div>
 
-        <div className="segmented-tabs" role="tablist">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'doctors'}
-            className={`segmented-tab ${activeTab === 'doctors' ? 'active' : ''}`}
-            onClick={() => setActiveTab('doctors')}
-          >
-            Quản lý Bác sĩ ({doctors.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'appointments'}
-            className={`segmented-tab ${activeTab === 'appointments' ? 'active' : ''}`}
-            onClick={() => setActiveTab('appointments')}
-          >
-            Quản lý Lịch hẹn ({appointments.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'catalog'}
-            className={`segmented-tab ${activeTab === 'catalog' ? 'active' : ''}`}
-            onClick={() => setActiveTab('catalog')}
-          >
-            Danh mục Bệnh &amp; Triệu chứng ({catalogDepartments.length})
-          </button>
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+          <div className="his-density-switch desktop-only-control" role="group" aria-label="Chế độ hiển thị">
+            <span className="td-muted" style={{ fontSize: '12px', marginRight: '4px' }}>Chế độ hiển thị:</span>
+            <button
+              type="button"
+              className={`his-density-btn ${density === 'compact' ? 'active' : ''}`}
+              onClick={() => handleToggleDensity('compact')}
+            >
+              Gọn (HIS)
+            </button>
+            <button
+              type="button"
+              className={`his-density-btn ${density === 'comfortable' ? 'active' : ''}`}
+              onClick={() => handleToggleDensity('comfortable')}
+            >
+              Thoáng
+            </button>
+          </div>
+
+          <div className="segmented-tabs admin-tabs-scroll" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'overview'}
+              className={`segmented-tab ${activeTab === 'overview' ? 'active' : ''}`}
+              onClick={() => setActiveTab('overview')}
+            >
+              Tổng quan
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'appointments'}
+              className={`segmented-tab ${activeTab === 'appointments' ? 'active' : ''}`}
+              onClick={() => setActiveTab('appointments')}
+            >
+              Lịch hẹn ({appointments.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'doctors'}
+              className={`segmented-tab ${activeTab === 'doctors' ? 'active' : ''}`}
+              onClick={() => setActiveTab('doctors')}
+            >
+              Bác sĩ ({doctors.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'patients'}
+              className={`segmented-tab ${activeTab === 'patients' ? 'active' : ''}`}
+              onClick={() => setActiveTab('patients')}
+            >
+              Bệnh nhân ({users.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'catalog'}
+              className={`segmented-tab ${activeTab === 'catalog' ? 'active' : ''}`}
+              onClick={() => setActiveTab('catalog')}
+            >
+              Danh mục ({catalogDepartments.length})
+            </button>
+          </div>
         </div>
       </div>
+
+      {/* ==================== TAB 0: TỔNG QUAN ==================== */}
+      {activeTab === 'overview' && (
+        <div className="page-stack" style={{ gap: '16px' }}>
+          <div className="admin-stats-grid">
+            <button type="button" className="card admin-stat-card" onClick={() => setActiveTab('appointments')}>
+              <div className="admin-stat-icon"><CalendarCheck size={20} color="#0284C7" /></div>
+              <div className="admin-stat-value">{appointments.length}</div>
+              <div className="admin-stat-label">Tổng lịch hẹn</div>
+            </button>
+            <button type="button" className="card admin-stat-card" onClick={() => setActiveTab('doctors')}>
+              <div className="admin-stat-icon"><UserCheck size={20} color="#0284C7" /></div>
+              <div className="admin-stat-value">{doctors.length}</div>
+              <div className="admin-stat-label">Bác sĩ hệ thống</div>
+            </button>
+            <button type="button" className="card admin-stat-card" onClick={() => setActiveTab('patients')}>
+              <div className="admin-stat-icon"><Users size={20} color="#0284C7" /></div>
+              <div className="admin-stat-value">{users.length}</div>
+              <div className="admin-stat-label">Tài khoản bệnh nhân</div>
+            </button>
+            <button type="button" className="card admin-stat-card" onClick={() => setActiveTab('catalog')}>
+              <div className="admin-stat-icon"><FolderTree size={20} color="#0284C7" /></div>
+              <div className="admin-stat-value">{catalogDepartments.length}</div>
+              <div className="admin-stat-label">Chuyên khoa &amp; Danh mục</div>
+            </button>
+          </div>
+
+          <div className="card">
+            <div className="card-header">
+              <h2 className="card-title">Lối tắt quản trị nhanh</h2>
+            </div>
+            <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+              <button type="button" className="btn btn-primary btn-sm" onClick={openAddDoctorModal}>
+                <Plus size={14} />
+                <span>Thêm bác sĩ mới</span>
+              </button>
+              <button type="button" className="btn btn-outline-primary btn-sm" onClick={() => setActiveTab('catalog')}>
+                <FolderTree size={14} />
+                <span>Quản lý Danh mục Bệnh &amp; Triệu chứng</span>
+              </button>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => { loadDoctors(); loadAppointments(); loadUsers(); loadCatalog(); }}>
+                <RefreshCw size={14} />
+                <span>Đồng bộ tất cả dữ liệu</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ==================== TAB 1: QUẢN LÝ BÁC SĨ ==================== */}
       {activeTab === 'doctors' && (
@@ -687,6 +817,68 @@ export default function AdminSection({ currentUser, showToast }) {
                       </tr>
                     );
                   })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ==================== TAB 4: DANH SÁCH BỆNH NHÂN ==================== */}
+      {activeTab === 'patients' && (
+        <div className="card">
+          <div className="card-header">
+            <h2 className="card-title">Danh sách tài khoản Bệnh nhân / Phụ huynh ({users.length})</h2>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={loadUsers}
+              disabled={loadingUsers}
+            >
+              <RefreshCw size={14} />
+              <span>Làm mới</span>
+            </button>
+          </div>
+          {loadingUsers ? (
+            <div className="empty-box">Đang tải danh sách tài khoản...</div>
+          ) : users.length === 0 ? (
+            <div className="empty-box">Chưa có tài khoản bệnh nhân / phụ huynh nào.</div>
+          ) : (
+            <div className="table-wrap">
+              <table className="clean-table">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Tài khoản &amp; Họ tên</th>
+                    <th>Email / SĐT</th>
+                    <th>Vai trò</th>
+                    <th>Trạng thái</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {users.map((u) => (
+                    <tr key={u.user_id}>
+                      <td data-label="ID">#{u.user_id}</td>
+                      <td data-label="Tài khoản">
+                        <div><strong>{u.full_name || u.username}</strong></div>
+                        <div className="td-muted">@{u.username}</div>
+                      </td>
+                      <td data-label="Liên hệ">
+                        <div>{u.email || '--'}</div>
+                        <div className="td-muted">{u.phone || '--'}</div>
+                      </td>
+                      <td data-label="Vai trò">
+                        <span className="badge badge-neutral">{u.role || 'ROLE_USER'}</span>
+                      </td>
+                      <td data-label="Trạng thái">
+                        {u.active ? (
+                          <span className="badge badge-confirmed">Hoạt động</span>
+                        ) : (
+                          <span className="badge badge-cancelled">Đã khóa</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>

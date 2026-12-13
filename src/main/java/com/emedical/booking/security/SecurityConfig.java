@@ -59,7 +59,9 @@ public class SecurityConfig {
                         .requestMatchers(
                                 "/",
                                 "/index.html",
+                                "/manifest.webmanifest",
                                 "/favicon.ico",
+                                "/icons/**",
                                 "/error",
                                 "/health",
                                 "/api/health",
