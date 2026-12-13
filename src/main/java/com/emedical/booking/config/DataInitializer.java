@@ -15,6 +15,7 @@ import com.emedical.booking.repository.DoctorRepository;
 import com.emedical.booking.repository.DoctorSlotRepository;
 import com.emedical.booking.repository.Medical_recordsRepository;
 import com.emedical.booking.repository.UserRepository;
+import com.emedical.booking.service.ClinicCatalogService;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -33,6 +34,7 @@ public class DataInitializer implements CommandLineRunner {
     private final Medical_recordsRepository medicalRecordsRepository;
     private final DataSource dataSource;
     private final JdbcTemplate jdbcTemplate;
+    private final ClinicCatalogService clinicCatalogService;
 
     @Override
     public void run(String... args) {
@@ -88,6 +90,7 @@ public class DataInitializer implements CommandLineRunner {
         ensureSlotReuseConstraintRemoved();
         ensurePhoneColumnsVarchar();
         ensureDoctorPriceNullable();
+        clinicCatalogService.seedDefaultCatalogIfEmpty();
     }
 
     /**

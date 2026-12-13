@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { RefreshCw, Plus, Lock, Unlock, Trash2, Edit3, X } from 'lucide-react';
+import { RefreshCw, Plus, Lock, Unlock, Trash2, Edit3, X, AlertTriangle, FolderTree } from 'lucide-react';
 import { adminApi } from '../services/api';
 
 const SPECIALTY_OPTIONS = ['Nội tổng quát', 'Nhi'];
@@ -26,7 +26,7 @@ const formatTimeShort = (timeStr) => {
 };
 
 export default function AdminSection({ currentUser, showToast }) {
-  const [activeTab, setActiveTab] = useState('doctors'); // 'doctors' | 'appointments'
+  const [activeTab, setActiveTab] = useState('doctors'); // 'doctors' | 'appointments' | 'catalog'
 
   // Doctors state
   const [doctors, setDoctors] = useState([]);
@@ -49,10 +49,48 @@ export default function AdminSection({ currentUser, showToast }) {
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [updatingAppId, setUpdatingAppId] = useState(null);
 
+  // Catalog state (Khoa -> Bệnh -> Triệu chứng)
+  const [catalogDepartments, setCatalogDepartments] = useState([]);
+  const [emergencySignsList, setEmergencySignsList] = useState([]);
+  const [loadingCatalog, setLoadingCatalog] = useState(false);
+  const [selectedDeptId, setSelectedDeptId] = useState(null);
+  const [savingCatalog, setSavingCatalog] = useState(false);
+
+  const [deptModalOpen, setDeptModalOpen] = useState(false);
+  const [editingDept, setEditingDept] = useState(null);
+  const [deptForm, setDeptForm] = useState({ code: '', name: '', description: '', active: true });
+
+  const [diseaseModalOpen, setDiseaseModalOpen] = useState(false);
+  const [editingDisease, setEditingDisease] = useState(null);
+  const [diseaseForm, setDiseaseForm] = useState({ departmentId: '', name: '', note: '', active: true });
+
+  const [symptomModalOpen, setSymptomModalOpen] = useState(false);
+  const [editingSymptom, setEditingSymptom] = useState(null);
+  const [symptomForm, setSymptomForm] = useState({ diseaseId: '', name: '', emergency: false, active: true });
+
   useEffect(() => {
     loadDoctors();
     loadAppointments();
+    loadCatalog();
   }, []);
+
+  const loadCatalog = async () => {
+    setLoadingCatalog(true);
+    try {
+      const res = await adminApi.getCatalogTree();
+      const depts = Array.isArray(res.data?.departments) ? res.data.departments : [];
+      setCatalogDepartments(depts);
+      setEmergencySignsList(Array.isArray(res.data?.emergencySymptoms) ? res.data.emergencySymptoms : []);
+      setSelectedDeptId((prev) => {
+        if (prev && depts.some((d) => d.id === prev)) return prev;
+        return depts[0]?.id || null;
+      });
+    } catch (err) {
+      showToast?.(err.message || 'Không tải được danh mục bệnh & triệu chứng.', 'error');
+    } finally {
+      setLoadingCatalog(false);
+    }
+  };
 
   const loadDoctors = async () => {
     setLoadingDoctors(true);
@@ -197,6 +235,202 @@ export default function AdminSection({ currentUser, showToast }) {
     }
   };
 
+  const selectedDepartment = useMemo(
+    () => catalogDepartments.find((d) => d.id === selectedDeptId) || catalogDepartments[0] || null,
+    [catalogDepartments, selectedDeptId]
+  );
+
+  const openAddDeptModal = () => {
+    setEditingDept(null);
+    setDeptForm({ code: '', name: '', description: '', active: true });
+    setDeptModalOpen(true);
+  };
+
+  const openEditDeptModal = (dept) => {
+    setEditingDept(dept);
+    setDeptForm({
+      code: dept.code || '',
+      name: dept.name || '',
+      description: dept.description || '',
+      active: dept.active !== false,
+    });
+    setDeptModalOpen(true);
+  };
+
+  const handleSaveDept = async (e) => {
+    e.preventDefault();
+    if (!deptForm.name.trim()) {
+      showToast?.('Vui lòng nhập tên khoa.', 'error');
+      return;
+    }
+    setSavingCatalog(true);
+    try {
+      if (editingDept) {
+        await adminApi.updateDepartment(editingDept.id, {
+          code: deptForm.code.trim(),
+          name: deptForm.name.trim(),
+          description: deptForm.description.trim(),
+          active: deptForm.active,
+        });
+        showToast?.('Đã cập nhật khoa.');
+      } else {
+        const res = await adminApi.createDepartment({
+          code: deptForm.code.trim(),
+          name: deptForm.name.trim(),
+          description: deptForm.description.trim(),
+          active: deptForm.active,
+        });
+        if (res.data?.id) setSelectedDeptId(res.data.id);
+        showToast?.('Đã thêm khoa mới.');
+      }
+      setDeptModalOpen(false);
+      await loadCatalog();
+    } catch (err) {
+      showToast?.(err.message || 'Không thể lưu thông tin khoa.', 'error');
+    } finally {
+      setSavingCatalog(false);
+    }
+  };
+
+  const handleDeleteDept = async (dept) => {
+    if (!window.confirm(`Xóa khoa "${dept.name}" sẽ xóa toàn bộ bệnh và triệu chứng thuộc khoa này. Xác nhận?`)) {
+      return;
+    }
+    try {
+      await adminApi.deleteDepartment(dept.id);
+      showToast?.('Đã xóa khoa.');
+      await loadCatalog();
+    } catch (err) {
+      showToast?.(err.message || 'Không thể xóa khoa.', 'error');
+    }
+  };
+
+  const openAddDiseaseModal = (deptId) => {
+    setEditingDisease(null);
+    setDiseaseForm({
+      departmentId: String(deptId || selectedDepartment?.id || ''),
+      name: '',
+      note: '',
+      active: true,
+    });
+    setDiseaseModalOpen(true);
+  };
+
+  const openEditDiseaseModal = (disease, deptId) => {
+    setEditingDisease(disease);
+    setDiseaseForm({
+      departmentId: String(disease.departmentId || deptId || selectedDepartment?.id || ''),
+      name: disease.name || '',
+      note: disease.note || '',
+      active: disease.active !== false,
+    });
+    setDiseaseModalOpen(true);
+  };
+
+  const handleSaveDisease = async (e) => {
+    e.preventDefault();
+    if (!diseaseForm.name.trim() || !diseaseForm.departmentId) {
+      showToast?.('Vui lòng chọn khoa và nhập tên bệnh.', 'error');
+      return;
+    }
+    setSavingCatalog(true);
+    try {
+      const payload = {
+        departmentId: Number(diseaseForm.departmentId),
+        name: diseaseForm.name.trim(),
+        note: diseaseForm.note.trim(),
+        active: diseaseForm.active,
+      };
+      if (editingDisease) {
+        await adminApi.updateDisease(editingDisease.id, payload);
+        showToast?.('Đã cập nhật bệnh lý.');
+      } else {
+        await adminApi.createDisease(payload);
+        showToast?.('Đã thêm bệnh lý mới.');
+      }
+      setDiseaseModalOpen(false);
+      await loadCatalog();
+    } catch (err) {
+      showToast?.(err.message || 'Không thể lưu bệnh lý.', 'error');
+    } finally {
+      setSavingCatalog(false);
+    }
+  };
+
+  const handleDeleteDisease = async (disease) => {
+    if (!window.confirm(`Xác nhận xóa bệnh "${disease.name}" và các triệu chứng liên quan?`)) return;
+    try {
+      await adminApi.deleteDisease(disease.id);
+      showToast?.('Đã xóa bệnh lý.');
+      await loadCatalog();
+    } catch (err) {
+      showToast?.(err.message || 'Không thể xóa bệnh lý.', 'error');
+    }
+  };
+
+  const openAddSymptomModal = (diseaseId) => {
+    setEditingSymptom(null);
+    setSymptomForm({
+      diseaseId: String(diseaseId),
+      name: '',
+      emergency: false,
+      active: true,
+    });
+    setSymptomModalOpen(true);
+  };
+
+  const openEditSymptomModal = (symptom, diseaseId) => {
+    setEditingSymptom(symptom);
+    setSymptomForm({
+      diseaseId: String(symptom.diseaseId || diseaseId),
+      name: symptom.name || '',
+      emergency: symptom.emergency === true,
+      active: symptom.active !== false,
+    });
+    setSymptomModalOpen(true);
+  };
+
+  const handleSaveSymptom = async (e) => {
+    e.preventDefault();
+    if (!symptomForm.name.trim() || !symptomForm.diseaseId) {
+      showToast?.('Vui lòng nhập tên triệu chứng.', 'error');
+      return;
+    }
+    setSavingCatalog(true);
+    try {
+      const payload = {
+        diseaseId: Number(symptomForm.diseaseId),
+        name: symptomForm.name.trim(),
+        emergency: symptomForm.emergency,
+        active: symptomForm.active,
+      };
+      if (editingSymptom) {
+        await adminApi.updateSymptom(editingSymptom.id, payload);
+        showToast?.('Đã cập nhật triệu chứng.');
+      } else {
+        await adminApi.createSymptom(payload);
+        showToast?.('Đã thêm triệu chứng mới.');
+      }
+      setSymptomModalOpen(false);
+      await loadCatalog();
+    } catch (err) {
+      showToast?.(err.message || 'Không thể lưu triệu chứng.', 'error');
+    } finally {
+      setSavingCatalog(false);
+    }
+  };
+
+  const handleDeleteSymptom = async (symptom) => {
+    if (!window.confirm(`Xác nhận xóa triệu chứng "${symptom.name}"?`)) return;
+    try {
+      await adminApi.deleteSymptom(symptom.id);
+      showToast?.('Đã xóa triệu chứng.');
+      await loadCatalog();
+    } catch (err) {
+      showToast?.(err.message || 'Không thể xóa triệu chứng.', 'error');
+    }
+  };
+
   const getStatusBadge = (status) => {
     if (status === 'COMPLETED') return <span className="badge badge-completed">Đã khám</span>;
     if (status === 'CANCELLED' || (status && status.startsWith('REJECT'))) {
@@ -236,6 +470,15 @@ export default function AdminSection({ currentUser, showToast }) {
             onClick={() => setActiveTab('appointments')}
           >
             Quản lý Lịch hẹn ({appointments.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'catalog'}
+            className={`segmented-tab ${activeTab === 'catalog' ? 'active' : ''}`}
+            onClick={() => setActiveTab('catalog')}
+          >
+            Danh mục Bệnh &amp; Triệu chứng ({catalogDepartments.length})
           </button>
         </div>
       </div>
@@ -462,6 +705,213 @@ export default function AdminSection({ currentUser, showToast }) {
         </div>
       )}
 
+      {/* ==================== TAB 3: DANH MỤC KHOA -> BỆNH -> TRIỆU CHỨNG ==================== */}
+      {activeTab === 'catalog' && (
+        <div className="page-stack" style={{ gap: '16px' }}>
+          <div className="card">
+            <div className="card-header">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <FolderTree size={18} color="#0284C7" />
+                <h2 className="card-title">Danh mục Khoa → Bệnh → Triệu chứng</h2>
+              </div>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={loadCatalog}
+                  disabled={loadingCatalog}
+                >
+                  <RefreshCw size={14} />
+                  <span>Làm mới</span>
+                </button>
+                <button type="button" className="btn btn-primary btn-sm" onClick={openAddDeptModal}>
+                  <Plus size={14} />
+                  <span>Thêm khoa</span>
+                </button>
+              </div>
+            </div>
+
+            {emergencySignsList.length > 0 && (
+              <div className="inline-alert inline-alert-danger" style={{ marginBottom: '16px' }}>
+                <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
+                <div>
+                  <strong>Dấu hiệu nguy hiểm cảnh báo cấp cứu ngay:</strong>{' '}
+                  {emergencySignsList.join(', ')}.
+                </div>
+              </div>
+            )}
+
+            {loadingCatalog ? (
+              <div className="empty-box">Đang tải danh mục...</div>
+            ) : catalogDepartments.length === 0 ? (
+              <div className="empty-box">Chưa có khoa nào trong danh mục.</div>
+            ) : (
+              <div className="catalog-admin-layout">
+                <div className="catalog-dept-list" role="list" aria-label="Danh sách khoa">
+                  {catalogDepartments.map((dept) => {
+                    const isSelected = selectedDepartment?.id === dept.id;
+                    const diseaseCount = Array.isArray(dept.diseases) ? dept.diseases.length : 0;
+                    return (
+                      <div
+                        key={dept.id}
+                        role="listitem"
+                        className={`catalog-dept-item ${isSelected ? 'active' : ''}`}
+                      >
+                        <button
+                          type="button"
+                          className="catalog-dept-select"
+                          onClick={() => setSelectedDeptId(dept.id)}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                            <strong>{dept.name}</strong>
+                            {!dept.active && <span className="badge badge-neutral">Ẩn</span>}
+                          </div>
+                          <span className="td-muted">
+                            Mã: {dept.code} · {diseaseCount} bệnh
+                          </span>
+                        </button>
+                        <div className="catalog-item-actions">
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => openEditDeptModal(dept)}
+                            title="Sửa khoa"
+                          >
+                            <Edit3 size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            onClick={() => handleDeleteDept(dept)}
+                            title="Xóa khoa"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="catalog-disease-panel">
+                  {selectedDepartment ? (
+                    <>
+                      <div className="catalog-panel-head">
+                        <div>
+                          <h3 style={{ fontSize: '16px', fontWeight: 700 }}>{selectedDepartment.name}</h3>
+                          {selectedDepartment.description && (
+                            <p className="td-muted">{selectedDepartment.description}</p>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={() => openAddDiseaseModal(selectedDepartment.id)}
+                        >
+                          <Plus size={14} />
+                          <span>Thêm bệnh</span>
+                        </button>
+                      </div>
+
+                      {!selectedDepartment.diseases || selectedDepartment.diseases.length === 0 ? (
+                        <div className="empty-box">Chưa có bệnh lý nào trong khoa này.</div>
+                      ) : (
+                        <div className="catalog-disease-list">
+                          {selectedDepartment.diseases.map((disease) => (
+                            <div key={disease.id} className="catalog-disease-card">
+                              <div className="catalog-disease-head">
+                                <div>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                    <strong>{disease.name}</strong>
+                                    {disease.note && (
+                                      <span className="badge badge-neutral">{disease.note}</span>
+                                    )}
+                                    {!disease.active && (
+                                      <span className="badge badge-empty">Đang ẩn</span>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                                  <button
+                                    type="button"
+                                    className="btn btn-outline-primary btn-sm"
+                                    onClick={() => openAddSymptomModal(disease.id)}
+                                  >
+                                    <Plus size={13} />
+                                    <span>Triệu chứng</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary btn-sm"
+                                    onClick={() => openEditDiseaseModal(disease, selectedDepartment.id)}
+                                    title="Sửa bệnh"
+                                  >
+                                    <Edit3 size={13} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-danger btn-sm"
+                                    onClick={() => handleDeleteDisease(disease)}
+                                    title="Xóa bệnh"
+                                  >
+                                    <Trash2 size={13} />
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div className="catalog-symptom-tags">
+                                {(!disease.symptoms || disease.symptoms.length === 0) ? (
+                                  <span className="td-muted">Chưa có triệu chứng</span>
+                                ) : (
+                                  disease.symptoms.map((sym) => (
+                                    <div
+                                      key={sym.id}
+                                      className={`catalog-symptom-tag ${sym.emergency ? 'is-emergency' : ''} ${
+                                        !sym.active ? 'is-inactive' : ''
+                                      }`}
+                                    >
+                                      <span>{sym.name}</span>
+                                      {sym.emergency && (
+                                        <span className="catalog-emergency-pill">Nguy hiểm</span>
+                                      )}
+                                      <button
+                                        type="button"
+                                        className="catalog-tag-btn"
+                                        onClick={() => openEditSymptomModal(sym, disease.id)}
+                                        title="Sửa triệu chứng"
+                                        aria-label={`Sửa ${sym.name}`}
+                                      >
+                                        <Edit3 size={12} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="catalog-tag-btn is-del"
+                                        onClick={() => handleDeleteSymptom(sym)}
+                                        title="Xóa triệu chứng"
+                                        aria-label={`Xóa ${sym.name}`}
+                                      >
+                                        <X size={12} />
+                                      </button>
+                                    </div>
+                                  ))
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <div className="empty-box">Chọn một khoa bên trái để xem danh sách bệnh.</div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* ==================== MODAL THÊM / SỬA BÁC SĨ ==================== */}
       {doctorModalOpen && (
         <div className="modal-backdrop" role="dialog" aria-modal="true">
@@ -575,6 +1025,188 @@ export default function AdminSection({ currentUser, showToast }) {
                 </button>
                 <button type="submit" className="btn btn-primary" disabled={savingDoctor}>
                   {savingDoctor ? 'Đang lưu...' : 'Lưu thông tin'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL THÊM / SỬA KHOA ==================== */}
+      {deptModalOpen && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true">
+          <div className="modal-card">
+            <div className="modal-header">
+              <h3 className="modal-title">{editingDept ? 'Sửa thông tin khoa' : 'Thêm khoa mới'}</h3>
+              <button type="button" className="modal-close" onClick={() => setDeptModalOpen(false)} aria-label="Đóng">
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={handleSaveDept} className="page-stack" style={{ gap: '12px' }}>
+              <div className="form-field">
+                <label className="form-label" htmlFor="deptName">Tên khoa *</label>
+                <input
+                  id="deptName"
+                  type="text"
+                  className="form-control"
+                  value={deptForm.name}
+                  onChange={(e) => setDeptForm({ ...deptForm, name: e.target.value })}
+                  required
+                />
+              </div>
+              <div className="form-field">
+                <label className="form-label" htmlFor="deptCode">Mã khoa</label>
+                <input
+                  id="deptCode"
+                  type="text"
+                  className="form-control"
+                  value={deptForm.code}
+                  onChange={(e) => setDeptForm({ ...deptForm, code: e.target.value })}
+                  placeholder="Tự tạo nếu để trống"
+                />
+              </div>
+              <div className="form-field">
+                <label className="form-label" htmlFor="deptDesc">Mô tả</label>
+                <textarea
+                  id="deptDesc"
+                  className="form-control"
+                  value={deptForm.description}
+                  onChange={(e) => setDeptForm({ ...deptForm, description: e.target.value })}
+                />
+              </div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px' }}>
+                <input
+                  type="checkbox"
+                  checked={deptForm.active}
+                  onChange={(e) => setDeptForm({ ...deptForm, active: e.target.checked })}
+                />
+                <span>Đang hiển thị</span>
+              </label>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+                <button type="button" className="btn btn-secondary" onClick={() => setDeptModalOpen(false)}>
+                  Hủy
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={savingCatalog}>
+                  {savingCatalog ? 'Đang lưu...' : 'Lưu khoa'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL THÊM / SỬA BỆNH ==================== */}
+      {diseaseModalOpen && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true">
+          <div className="modal-card">
+            <div className="modal-header">
+              <h3 className="modal-title">{editingDisease ? 'Sửa bệnh lý' : 'Thêm bệnh lý mới'}</h3>
+              <button type="button" className="modal-close" onClick={() => setDiseaseModalOpen(false)} aria-label="Đóng">
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={handleSaveDisease} className="page-stack" style={{ gap: '12px' }}>
+              <div className="form-field">
+                <label className="form-label" htmlFor="diseaseDept">Khoa *</label>
+                <select
+                  id="diseaseDept"
+                  className="form-control"
+                  value={diseaseForm.departmentId}
+                  onChange={(e) => setDiseaseForm({ ...diseaseForm, departmentId: e.target.value })}
+                  required
+                >
+                  {catalogDepartments.map((d) => (
+                    <option key={d.id} value={d.id}>{d.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-field">
+                <label className="form-label" htmlFor="diseaseName">Tên bệnh *</label>
+                <input
+                  id="diseaseName"
+                  type="text"
+                  className="form-control"
+                  value={diseaseForm.name}
+                  onChange={(e) => setDiseaseForm({ ...diseaseForm, name: e.target.value })}
+                  required
+                />
+              </div>
+              <div className="form-field">
+                <label className="form-label" htmlFor="diseaseNote">Ghi chú (nếu có)</label>
+                <input
+                  id="diseaseNote"
+                  type="text"
+                  className="form-control"
+                  value={diseaseForm.note}
+                  onChange={(e) => setDiseaseForm({ ...diseaseForm, note: e.target.value })}
+                  placeholder="Ví dụ: thường không có triệu chứng"
+                />
+              </div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px' }}>
+                <input
+                  type="checkbox"
+                  checked={diseaseForm.active}
+                  onChange={(e) => setDiseaseForm({ ...diseaseForm, active: e.target.checked })}
+                />
+                <span>Đang hiển thị</span>
+              </label>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+                <button type="button" className="btn btn-secondary" onClick={() => setDiseaseModalOpen(false)}>
+                  Hủy
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={savingCatalog}>
+                  {savingCatalog ? 'Đang lưu...' : 'Lưu bệnh lý'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL THÊM / SỬA TRIỆU CHỨNG ==================== */}
+      {symptomModalOpen && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true">
+          <div className="modal-card">
+            <div className="modal-header">
+              <h3 className="modal-title">{editingSymptom ? 'Sửa triệu chứng' : 'Thêm triệu chứng mới'}</h3>
+              <button type="button" className="modal-close" onClick={() => setSymptomModalOpen(false)} aria-label="Đóng">
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={handleSaveSymptom} className="page-stack" style={{ gap: '12px' }}>
+              <div className="form-field">
+                <label className="form-label" htmlFor="symptomName">Tên triệu chứng *</label>
+                <input
+                  id="symptomName"
+                  type="text"
+                  className="form-control"
+                  value={symptomForm.name}
+                  onChange={(e) => setSymptomForm({ ...symptomForm, name: e.target.value })}
+                  required
+                />
+              </div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px', color: '#B91C1C', fontWeight: 600 }}>
+                <input
+                  type="checkbox"
+                  checked={symptomForm.emergency}
+                  onChange={(e) => setSymptomForm({ ...symptomForm, emergency: e.target.checked })}
+                />
+                <span>Đây là dấu hiệu nguy hiểm (hiện cảnh báo cấp cứu ngay)</span>
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px' }}>
+                <input
+                  type="checkbox"
+                  checked={symptomForm.active}
+                  onChange={(e) => setSymptomForm({ ...symptomForm, active: e.target.checked })}
+                />
+                <span>Đang hiển thị</span>
+              </label>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+                <button type="button" className="btn btn-secondary" onClick={() => setSymptomModalOpen(false)}>
+                  Hủy
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={savingCatalog}>
+                  {savingCatalog ? 'Đang lưu...' : 'Lưu triệu chứng'}
                 </button>
               </div>
             </form>

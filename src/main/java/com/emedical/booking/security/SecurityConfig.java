@@ -82,6 +82,7 @@ public class SecurityConfig {
                                 "/doctor/all", "/api/doctor/all",
                                 "/doctor/*/slots", "/api/doctor/*/slots",
                                 "/doctor-slots/read", "/api/doctor-slots/read",
+                                "/catalog/**", "/api/catalog/**",
                                 "/appointment/public/**", "/api/appointment/public/**")
                         .permitAll()
 

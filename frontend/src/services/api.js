@@ -259,6 +259,13 @@ export const authApi = {
   verifyLoginOtp: (data) => createClient().post('/api/auth/verify-login-otp', data),
 };
 
+// ==================== CATALOG APIs (KHOA -> BỆNH -> TRIỆU CHỨNG) ====================
+export const catalogApi = {
+  getTree: () => createClient().get('/api/catalog/tree'),
+  suggestDepartment: (symptoms = [], freeText = '') =>
+    createClient().post('/api/catalog/suggest-department', { symptoms, freeText }),
+};
+
 // ==================== ADMIN APIs ====================
 export const adminApi = {
   getDoctors: () => createClient().get('/api/admin/doctors'),
@@ -270,4 +277,14 @@ export const adminApi = {
   updateAppointmentStatus: (id, status) =>
     createClient().put(`/api/admin/appointments/${id}/status`, { status }),
   cancelAppointment: (id) => createClient().post(`/api/admin/appointments/${id}/cancel`),
+  getCatalogTree: () => createClient().get('/api/admin/catalog/tree'),
+  createDepartment: (data) => createClient().post('/api/admin/catalog/departments', data),
+  updateDepartment: (id, data) => createClient().put(`/api/admin/catalog/departments/${id}`, data),
+  deleteDepartment: (id) => createClient().delete(`/api/admin/catalog/departments/${id}`),
+  createDisease: (data) => createClient().post('/api/admin/catalog/diseases', data),
+  updateDisease: (id, data) => createClient().put(`/api/admin/catalog/diseases/${id}`, data),
+  deleteDisease: (id) => createClient().delete(`/api/admin/catalog/diseases/${id}`),
+  createSymptom: (data) => createClient().post('/api/admin/catalog/symptoms', data),
+  updateSymptom: (id, data) => createClient().put(`/api/admin/catalog/symptoms/${id}`, data),
+  deleteSymptom: (id) => createClient().delete(`/api/admin/catalog/symptoms/${id}`),
 };

@@ -1785,3 +1785,155 @@ textarea.form-control {
     display: none;
   }
 }
+
+/* ==================== CATALOG ADMIN TREE (KHOA -> BỆNH -> TRIỆU CHỨNG) ==================== */
+.inline-alert-danger {
+  background-color: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+  color: var(--danger);
+}
+
+.catalog-admin-layout {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.catalog-dept-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.catalog-dept-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-page);
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.catalog-dept-item.active {
+  border-color: var(--primary);
+  background-color: var(--primary-light);
+}
+
+.catalog-dept-select {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+
+.catalog-item-actions {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.catalog-disease-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.catalog-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.catalog-disease-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.catalog-disease-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 14px;
+  background-color: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.catalog-disease-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.catalog-symptom-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.catalog-symptom-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-page);
+  font-size: 13px;
+}
+
+.catalog-symptom-tag.is-emergency {
+  border-color: var(--danger-border);
+  background-color: var(--danger-bg);
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.catalog-symptom-tag.is-inactive {
+  opacity: 0.6;
+}
+
+.catalog-emergency-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background-color: #DC2626;
+  color: #FFFFFF;
+}
+
+.catalog-tag-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  color: var(--text-muted);
+}
+
+.catalog-tag-btn:hover {
+  background-color: var(--bg-subtle);
+  color: var(--text-main);
+}
+
+.catalog-tag-btn.is-del:hover {
+  background-color: #FECACA;
+  color: #B91C1C;
+}
+
+@media (max-width: 900px) {
+  .catalog-admin-layout {
+    grid-template-columns: 1fr;
+  }
+}
