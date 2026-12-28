@@ -12,4 +12,12 @@ public interface OtpNotificationSender {
         sendLoginOtp(recipient, otp, roleName);
         return true;
     }
+
+    default boolean sendDoctorActionOtpWithStatus(
+            String recipient,
+            int otp,
+            String subject,
+            String actionTitle) {
+        return sendLoginOtpWithStatus(recipient, otp, "Bác sĩ");
+    }
 }

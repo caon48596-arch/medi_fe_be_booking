@@ -12,6 +12,7 @@ import com.emedical.booking.entity.Medical_records;
 import com.emedical.booking.entity.User;
 import com.emedical.booking.repository.Medical_recordsRepository;
 import com.emedical.booking.repository.UserRepository;
+import com.emedical.booking.util.ClinicTimeConstants;
 
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
@@ -29,7 +30,7 @@ public class FollowUpReminderScheduler {
     @Scheduled(fixedRate = 30 * 60 * 1000)
     @Transactional
     public int sendUpcomingFollowUpReminders() {
-        LocalDate today = LocalDate.now(Medical_recordsService.CLINIC_ZONE);
+        LocalDate today = LocalDate.now(ClinicTimeConstants.CLINIC_ZONE);
         LocalDate tomorrow = today.plusDays(1);
 
         List<Medical_records> candidates = medicalRecordsRepository.findRecordsForFollowUpReminder(today, tomorrow);
@@ -38,7 +39,7 @@ public class FollowUpReminderScheduler {
         }
 
         int sentCount = 0;
-        LocalDateTime now = LocalDateTime.now(Medical_recordsService.CLINIC_ZONE);
+        LocalDateTime now = LocalDateTime.now(ClinicTimeConstants.CLINIC_ZONE);
 
         for (Medical_records record : candidates) {
             String targetEmail = resolvePatientEmail(record);

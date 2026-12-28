@@ -56,6 +56,9 @@ public class Medical_records implements Serializable {
     @Column(name = "follow_up_date")
     private LocalDate followUpDate;
 
+    @Column(name = "follow_up_time", length = 20)
+    private String followUpTime;
+
     @Builder.Default
     @Column(name = "record_status", length = 20, columnDefinition = "varchar(20) default 'FINAL'")
     private String recordStatus = "FINAL";
@@ -143,9 +146,23 @@ public class Medical_records implements Serializable {
     @Column(name = "follow_up_reminder_sent_at")
     private LocalDateTime followUpReminderSentAt;
 
+    @Column(name = "pharmacy_status", length = 30)
+    private String pharmacyStatus;
+
+    @Column(name = "dispensed_at")
+    private LocalDateTime dispensedAt;
+
+    @Column(name = "dispensed_by", length = 100)
+    private String dispensedBy;
+
     @JsonProperty("appointmentId")
     public Long getAppointmentId() {
         return appoinment != null ? appoinment.getAppoinments_id() : null;
+    }
+
+    @JsonProperty("patientPhone")
+    public String getPatientPhone() {
+        return appoinment != null ? appoinment.getPhone() : null;
     }
 
     @JsonProperty("effectiveDepartment")

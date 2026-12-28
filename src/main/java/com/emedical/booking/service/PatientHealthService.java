@@ -1,6 +1,5 @@
 package com.emedical.booking.service;
 
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -20,6 +19,8 @@ import com.emedical.booking.repository.DoctorRepository;
 import com.emedical.booking.repository.Medical_recordsRepository;
 import com.emedical.booking.repository.PatientHealthMetricRepository;
 import com.emedical.booking.repository.UserRepository;
+import com.emedical.booking.util.ClinicTextUtils;
+import com.emedical.booking.util.ClinicTimeConstants;
 
 import lombok.RequiredArgsConstructor;
 
@@ -46,7 +47,7 @@ public class PatientHealthService {
         User patient = getUserByUsername(username);
         validateMetricInput(systolicBp, diastolicBp, bloodSugar);
 
-        LocalDateTime now = LocalDateTime.now(AppoinmentService.CLINIC_ZONE);
+        LocalDateTime now = LocalDateTime.now(ClinicTimeConstants.CLINIC_ZONE);
         LocalDateTime effectiveMeasuredAt = measuredAt != null ? measuredAt : now;
         if (effectiveMeasuredAt.isAfter(now.plusMinutes(5))) {
             throw new RuntimeException("Thời điểm đo không thể ở tương lai");
@@ -59,8 +60,8 @@ public class PatientHealthService {
                 .diastolicBp(diastolicBp)
                 .bloodSugar(bloodSugar)
                 .bloodSugarUnit(trimToDefault(bloodSugarUnit, "mg/dL"))
-                .measurementContext(trimToNull(measurementContext))
-                .note(trimToNull(note))
+                .measurementContext(ClinicTextUtils.trimToNull(measurementContext))
+                .note(ClinicTextUtils.trimToNull(note))
                 .createdAt(now)
                 .build();
 
@@ -169,14 +170,8 @@ public class PatientHealthService {
         }
     }
 
-    private String trimToNull(String value) {
-        if (value == null) return null;
-        String trimmed = value.trim();
-        return trimmed.isEmpty() ? null : trimmed;
-    }
-
     private String trimToDefault(String value, String fallback) {
-        String trimmed = trimToNull(value);
+        String trimmed = ClinicTextUtils.trimToNull(value);
         return trimmed != null ? trimmed : fallback;
     }
 }

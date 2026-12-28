@@ -22,27 +22,22 @@ import {
   X,
 } from 'lucide-react';
 import MedicalDocumentPrintModal from './MedicalDocumentPrintModal';
-import PatientHistoryModal, { parsePrescriptionItems } from './PatientHistoryModal';
+import PatientHistoryModal from './PatientHistoryModal';
 import {
   doctorApi,
   slotApi,
-  appointmentApi,
   medicalRecordsApi,
   healthMetricsApi,
   catalogApi,
   childApi,
 } from '../services/api';
-
-const getTodayVN = () => {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Ho_Chi_Minh',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(new Date());
-  const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
-  return `${map.year}-${map.month}-${map.day}`;
-};
+import {
+  getTodayVN,
+  formatDateVN,
+  formatTimeShort,
+  formatPatientAge as formatAgeValue,
+  parsePrescriptionItems,
+} from '../utils/formatters';
 
 const addDaysToISO = (isoDate, days) => {
   const base = isoDate ? new Date(`${isoDate}T00:00:00`) : new Date();
@@ -52,18 +47,6 @@ const addDaysToISO = (isoDate, days) => {
   const m = String(base.getMonth() + 1).padStart(2, '0');
   const d = String(base.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
-};
-
-const formatDateVN = (isoDate) => {
-  if (!isoDate) return '--';
-  const parts = String(isoDate).split('-');
-  if (parts.length !== 3) return isoDate;
-  return `${parts[2]}/${parts[1]}/${parts[0]}`;
-};
-
-const formatTimeShort = (timeStr) => {
-  if (!timeStr) return '--:--';
-  return String(timeStr).slice(0, 5);
 };
 
 const formatDateTimeShort = (dtStr) => {
@@ -238,18 +221,8 @@ const detectAllergyConflicts = (allergies, prescriptionText) => {
   return matched;
 };
 
-const formatPatientAge = (app) => {
-  if (app?.patientAge === 0 && app?.patientAgeMonths != null) {
-    return `${app.patientAgeMonths} tháng tuổi`;
-  }
-  if (app?.patientAge === 1 && app?.patientAgeMonths != null) {
-    return `${12 + Number(app.patientAgeMonths)} tháng tuổi`;
-  }
-  if (app?.patientAge != null) {
-    return `${app.patientAge} tuổi`;
-  }
-  return '--';
-};
+const formatPatientAge = (app) =>
+  formatAgeValue(app?.patientAge, app?.patientAgeMonths, '--');
 
 const UNIT_OPTIONS = ['Viên', 'Gói', 'Chai', 'Lọ', 'Ống', 'Tuýp', 'Xịt'];
 const USAGE_SUGGESTIONS = [
@@ -387,6 +360,7 @@ const createEmptyExamState = (app = null, existing = null, doctorInfo = null) =>
     note: existing?.note || '',
     disposition: existing?.disposition || (existing?.followUpDate ? 'Hẹn tái khám' : 'Cấp toa cho về'),
     followUpDate: existing?.followUpDate || '',
+    followUpTime: existing?.followUpTime || '',
     followUpNote: existing?.followUpNote || '',
     examFee: existing?.examFee != null ? String(existing.examFee) : '',
     medicineFee: existing?.medicineFee != null ? String(existing.medicineFee) : '',
@@ -551,7 +525,7 @@ export default function DoctorSection({
         if (prevId && appList.some((a) => a.appoinments_id === prevId)) {
           return prevId;
         }
-        return prevId;
+        return null;
       });
     } catch (err) {
       showToast?.(err.message || 'Không thể tải dữ liệu ca khám.', 'error');
@@ -577,6 +551,7 @@ export default function DoctorSection({
       .filter(
         (app) =>
           app.status !== 'CANCELLED' &&
+          app.status !== 'NO_SHOW_CANCELLED' &&
           !(app.status && app.status.startsWith('REJECT'))
       )
       .filter((app) => !selectedDate || app.date === selectedDate)
@@ -610,12 +585,15 @@ export default function DoctorSection({
       .sort((a, b) => {
         const order = (st) => {
           if (st === 'IN_PROGRESS') return 0;
-          if (st === 'CONFIRMED') return 1;
-          if (isPendingStatus(st)) return 2;
+          if (st === 'CONFIRMED' || isPendingStatus(st)) return 1;
+          if (st === 'NO_SHOW_PENDING_CALL') return 2;
           return 3;
         };
         const diff = order(a.status) - order(b.status);
         if (diff !== 0) return diff;
+        const qA = a.queueOrder != null ? Number(a.queueOrder) : Number.MAX_SAFE_INTEGER;
+        const qB = b.queueOrder != null ? Number(b.queueOrder) : Number.MAX_SAFE_INTEGER;
+        if (qA !== qB) return qA - qB;
         return String(a.startTime || '').localeCompare(String(b.startTime || ''));
       });
   }, [appointments, selectedDate, queueDeptFilter, queueStatusFilter, queueSearch, doctorInfo]);
@@ -929,6 +907,20 @@ export default function DoctorSection({
     }
   };
 
+  const handleMarkNoShow = async (appointmentId) => {
+    if (!doctorId || !appointmentId) return;
+    setBusyAppointmentId(appointmentId);
+    try {
+      await doctorApi.markNoShow(Number(doctorId), appointmentId);
+      await loadAllDoctorData(doctorId);
+      showToast?.('Đã chuyển bệnh nhân vắng mặt sang hàng đợi CSKH gọi lại.');
+    } catch (err) {
+      showToast?.(err.message || 'Không thể chuyển trạng thái vắng mặt.', 'error');
+    } finally {
+      setBusyAppointmentId(null);
+    }
+  };
+
   const buildExamPayload = (targetStatus) => {
     const patientId = selectedApp.patient_id || selectedApp.user?.user_id || null;
     const patientUsername =
@@ -989,6 +981,7 @@ export default function DoctorSection({
       note: examForm.note.trim(),
       disposition: examForm.disposition || 'Cấp toa cho về',
       followUpDate: examForm.followUpDate || null,
+      followUpTime: examForm.followUpTime || null,
       followUpNote: examForm.followUpNote.trim() || null,
       examFee: examForm.examFee !== '' ? Number(examForm.examFee) : null,
       medicineFee: examForm.medicineFee !== '' ? Number(examForm.medicineFee) : null,
@@ -1408,20 +1401,12 @@ export default function DoctorSection({
     );
   };
 
-  const handleLockSlot = async (slotId) => {
-    try {
-      await slotApi.delete(slotId);
-      await loadAllDoctorData(doctorId);
-      showToast?.('Đã khóa khung giờ bận.');
-    } catch (err) {
-      showToast?.(err.message || 'Không thể khóa khung giờ.', 'error');
-    }
-  };
-
   const renderQueueStatusBadge = (status) => {
     if (status === 'COMPLETED') return <span className="badge badge-completed">Hoàn tất</span>;
     if (status === 'IN_PROGRESS') return <span className="badge his-badge-progress">Đang khám</span>;
     if (status === 'CONFIRMED') return <span className="badge badge-confirmed">Đã tiếp nhận</span>;
+    if (status === 'NO_SHOW_PENDING_CALL') return <span className="badge badge-empty">Chờ CSKH gọi lại</span>;
+    if (status === 'NO_SHOW_CANCELLED') return <span className="badge badge-cancelled">Hủy vắng mặt</span>;
     return <span className="badge badge-empty">Đặt lịch</span>;
   };
 
@@ -1546,7 +1531,7 @@ export default function DoctorSection({
             <div className="his-queue-filters">
               <div className="his-queue-filter-row">
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flex: 1 }}>
-                  <Calendar size={14} color="#0284C7" />
+                  <Calendar size={14} color="#244d54" />
                   <input
                     type="date"
                     className="form-control his-compact-input"
@@ -1766,7 +1751,23 @@ export default function DoctorSection({
                           </button>
                         </>
                       )}
-                      {selectedApp.status !== 'COMPLETED' && selectedApp.status !== 'IN_PROGRESS' && (
+                      {selectedApp.status !== 'COMPLETED' &&
+                        selectedApp.status !== 'NO_SHOW_PENDING_CALL' &&
+                        selectedApp.status !== 'NO_SHOW_CANCELLED' && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            disabled={busyAppointmentId === selectedApp.appoinments_id}
+                            onClick={() => handleMarkNoShow(selectedApp.appoinments_id)}
+                            title="Chuyển bệnh nhân sang hàng đợi CSKH gọi lại"
+                          >
+                            Vắng mặt — Chuyển CSKH
+                          </button>
+                        )}
+                      {selectedApp.status !== 'COMPLETED' &&
+                        selectedApp.status !== 'IN_PROGRESS' &&
+                        selectedApp.status !== 'NO_SHOW_PENDING_CALL' &&
+                        selectedApp.status !== 'NO_SHOW_CANCELLED' && (
                         <button
                           type="button"
                           className="btn btn-primary btn-sm"
@@ -1777,6 +1778,16 @@ export default function DoctorSection({
                         </button>
                       )}
                     </div>
+                  </div>
+
+                  {/* Tóm tắt thông tin bệnh nhân tự điền sẵn từ lịch đặt */}
+                  <div className="his-patient-intake-strip">
+                    <span><strong>Họ tên:</strong> {selectedPatientDisplay}</span>
+                    <span><strong>SĐT:</strong> {selectedApp.phone || 'Chưa cập nhật'}</span>
+                    <span>
+                      <strong>Vùng đau / Triệu chứng:</strong>{' '}
+                      {selectedApp.reason || 'Chưa ghi nhận khi đặt lịch'}
+                    </span>
                   </div>
 
                   {/* Banner Cảnh báo dị ứng */}
@@ -2392,7 +2403,7 @@ export default function DoctorSection({
                             id="hisFollowUpDate"
                             type="date"
                             className="form-control"
-                            style={{ flex: 1, minWidth: '150px' }}
+                            style={{ flex: 1, minWidth: '140px' }}
                             min={selectedApp.date || getTodayVN()}
                             value={examForm.followUpDate}
                             onChange={(e) =>
@@ -2400,6 +2411,17 @@ export default function DoctorSection({
                                 followUpDate: e.target.value,
                                 disposition: e.target.value ? 'Hẹn tái khám' : examForm.disposition,
                               })
+                            }
+                          />
+                          <input
+                            id="hisFollowUpTime"
+                            type="time"
+                            className="form-control"
+                            style={{ width: '124px', flexShrink: 0 }}
+                            aria-label="Giờ hẹn tái khám"
+                            value={examForm.followUpTime || ''}
+                            onChange={(e) =>
+                              updateExamField({ followUpTime: e.target.value })
                             }
                           />
                           {[3, 7, 14, 30].map((d) => (
@@ -2497,7 +2519,7 @@ export default function DoctorSection({
                       onClick={handleOpenPrintPreview}
                     >
                       <Printer size={15} />
-                      <span>In đơn thuốc &amp; Phiếu hẹn</span>
+                      <span>In đơn thuốc</span>
                     </button>
 
                     <button
@@ -2507,7 +2529,7 @@ export default function DoctorSection({
                       onClick={() => handleSaveRecord('FINAL')}
                     >
                       <CheckCircle2 size={15} />
-                      <span>{savingExam ? 'Đang lưu...' : 'Hoàn tất khám'}</span>
+                      <span>{savingExam ? 'Đang gửi...' : 'Lưu & Gửi đơn xuống quầy'}</span>
                     </button>
                   </div>
                 </div>
@@ -2544,7 +2566,7 @@ export default function DoctorSection({
           <div className="slot-manager-block">
             <div className="slot-manager-row">
               <div className="slot-manager-label">
-                <Calendar size={15} color="#0284C7" />
+                <Calendar size={15} color="#244d54" />
                 <span>1. Ngày áp dụng</span>
               </div>
               <div className="slot-date-controls">
@@ -2602,7 +2624,7 @@ export default function DoctorSection({
           {/* 2. Chọn thời lượng mỗi ca khám */}
           <div className="slot-manager-block">
             <div className="slot-manager-label" style={{ marginBottom: '10px' }}>
-              <Clock size={15} color="#0284C7" />
+              <Clock size={15} color="#244d54" />
               <span>2. Thời lượng mỗi ca khám</span>
             </div>
             <div className="slot-duration-group">
@@ -2774,7 +2796,7 @@ export default function DoctorSection({
           <div className="his-child-drawer">
             <div className="modal-header">
               <h3 className="modal-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Baby size={18} color="#0284C7" />
+                <Baby size={18} color="#244d54" />
                 <span>Hồ sơ bé &amp; Tiêm chủng</span>
               </h3>
               <button
@@ -2912,7 +2934,7 @@ export default function DoctorSection({
           <div className="modal-card" style={{ maxWidth: '640px' }}>
             <div className="modal-header">
               <h3 className="modal-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Activity size={18} color="#0284C7" />
+                <Activity size={18} color="#244d54" />
                 <span>Lịch sử huyết áp &amp; đường huyết • {patientMetricsModal.patientName}</span>
               </h3>
               <button

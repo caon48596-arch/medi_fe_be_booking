@@ -23,6 +23,7 @@ import com.emedical.booking.entity.Appoinment;
 import com.emedical.booking.entity.Doctor;
 import com.emedical.booking.entity.DoctorSlot;
 import com.emedical.booking.security.CustomUserDetailsService;
+import com.emedical.booking.security.SecurityHelper;
 import com.emedical.booking.security.SessionAuthenticationService;
 import com.emedical.booking.service.AppoinmentService;
 import com.emedical.booking.service.DoctorService;
@@ -116,12 +117,6 @@ public class DoctorController {
         return login(loginRequest, httpRequest, httpResponse);
     }
 
-    @PostMapping("/verify-otp")
-    public ResponseEntity<ResponseDTO<String>> verifyOtp(@RequestBody VerifyOtpRequest verifyOtpRequest) {
-        doctorService.verifyOtp(verifyOtpRequest);
-        return ResponseEntity.ok(new ResponseDTO<>(true, "Xác thực OTP thành công", "SUCCESS"));
-    }
-
     @PostMapping({"/logout", "/logout/{username}"})
     public ResponseEntity<ResponseDTO<Void>> logout(
             @PathVariable(required = false) String username,
@@ -183,6 +178,17 @@ public class DoctorController {
                 new ResponseDTO<>(true, "Đã hoàn thành khám và mở lại slot để nhận lịch mới", appointment));
     }
 
+    @PostMapping("/{doctorId}/appointments/{appointmentId}/no-show")
+    public ResponseEntity<ResponseDTO<Appoinment>> markNoShow(
+            @PathVariable Long doctorId,
+            @PathVariable Long appointmentId,
+            Authentication authentication) {
+        verifyDoctorAccess(doctorId, authentication);
+        Appoinment appointment = appoinmentService.markNoShowPendingCall(doctorId, appointmentId);
+        return ResponseEntity.ok(
+                new ResponseDTO<>(true, "Đã chuyển bệnh nhân vắng mặt sang hàng đợi CSKH gọi lại", appointment));
+    }
+
     @PostMapping("/{doctorId}/appointments/{appointmentId}/reject")
     public ResponseEntity<ResponseDTO<List<Appoinment>>> rejectAppointment(
             @PathVariable Long doctorId,
@@ -194,12 +200,8 @@ public class DoctorController {
     }
 
     private void verifyDoctorAccess(Long doctorId, Authentication authentication) {
-        if (authentication == null || !authentication.isAuthenticated()) {
-            throw new AccessDeniedException("Vui lòng đăng nhập để tiếp tục");
-        }
-        boolean isAdmin = authentication.getAuthorities().stream()
-                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
-        if (isAdmin) {
+        SecurityHelper.requireAuthenticated(authentication);
+        if (SecurityHelper.isAdmin(authentication)) {
             return;
         }
         Doctor currentDoctor = doctorService.getByUsername(authentication.getName());

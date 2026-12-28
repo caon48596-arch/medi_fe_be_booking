@@ -25,6 +25,8 @@ import com.emedical.booking.entity.DoctorSlot;
 import com.emedical.booking.repository.AppoinmentRepository;
 import com.emedical.booking.repository.DoctorRepository;
 import com.emedical.booking.repository.DoctorSlotRepository;
+import com.emedical.booking.util.ClinicSpecialty;
+import com.emedical.booking.util.ClinicTimeConstants;
 
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
@@ -37,7 +39,7 @@ import lombok.extern.slf4j.Slf4j;
 public class DoctorSlotsService {
 
     public static final int DEFAULT_SLOT_DURATION_MINUTES = 60;
-    public static final ZoneId CLINIC_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+    public static final ZoneId CLINIC_ZONE = ClinicTimeConstants.CLINIC_ZONE;
     public static final LocalTime CLINIC_OPEN_TIME = LocalTime.of(7, 30);
     public static final LocalTime CLINIC_CLOSE_TIME = LocalTime.of(20, 0);
     private static final Set<Integer> ALLOWED_DURATIONS = Set.of(15, 30, 45, 60);
@@ -62,11 +64,11 @@ public class DoctorSlotsService {
             throw new RuntimeException("Thông tin ca làm việc hoặc thời lượng slot không hợp lệ");
         }
         validateOperatingHours(currentTime, endTime);
-        LocalDate today = LocalDate.now(CLINIC_ZONE);
+        LocalDate today = LocalDate.now(ClinicTimeConstants.CLINIC_ZONE);
         if (workDate.isBefore(today)) {
             throw new RuntimeException("Không thể tạo slot cho ngày trong quá khứ");
         }
-        if (workDate.isEqual(today) && currentTime.isBefore(LocalTime.now(CLINIC_ZONE))) {
+        if (workDate.isEqual(today) && currentTime.isBefore(LocalTime.now(ClinicTimeConstants.CLINIC_ZONE))) {
             throw new RuntimeException("Không thể tạo slot với giờ bắt đầu đã qua trong ngày");
         }
 
@@ -116,10 +118,6 @@ public class DoctorSlotsService {
         return doctorSlotRepository.findByDoctorId(doctorId);
     }
 
-    public List<DoctorSlot> readDoctorSlots(GenerateSlotsDTO generateSlotsDTO) {
-        return readDoctorSlots(generateSlotsDTO != null ? generateSlotsDTO.getDoctorId() : null);
-    }
-
     public List<DoctorSlot> getSlotsByDoctorUsername(String username) {
         log.info("Đang tải danh sách slot khám của bác sĩ {}", username);
         if (username == null || username.isBlank() || "all".equalsIgnoreCase(username)) {
@@ -150,11 +148,11 @@ public class DoctorSlotsService {
         LocalTime start = fixDoctorSlot.getStartTime();
         LocalTime end = fixDoctorSlot.getEndTime();
         validateOperatingHours(start, end);
-        LocalDate today = LocalDate.now(CLINIC_ZONE);
+        LocalDate today = LocalDate.now(ClinicTimeConstants.CLINIC_ZONE);
         if (slotDate != null && slotDate.isBefore(today)) {
             throw new RuntimeException("Không thể cập nhật slot về ngày trong quá khứ");
         }
-        if (slotDate != null && slotDate.isEqual(today) && start != null && start.isBefore(LocalTime.now(CLINIC_ZONE))) {
+        if (slotDate != null && slotDate.isEqual(today) && start != null && start.isBefore(LocalTime.now(ClinicTimeConstants.CLINIC_ZONE))) {
             throw new RuntimeException("Không thể cập nhật slot về khung giờ đã qua trong ngày");
         }
 
@@ -193,10 +191,6 @@ public class DoctorSlotsService {
         return deleteDoctorSlot;
     }
 
-    public DoctorSlot deleteDoctorSlot(GenerateSlotsDTO generateSlotsDTO) {
-        return deleteDoctorSlot(generateSlotsDTO != null ? generateSlotsDTO.getDoctorSlotId() : null);
-    }
-
     public DoctorSlot occupySlot(Long slotId) {
         int updated = doctorSlotRepository.occupySlotAtomically(slotId);
         if (updated == 0) {
@@ -223,13 +217,13 @@ public class DoctorSlotsService {
         for (DoctorSlot candidate : rawCandidates) {
             Doctor candidateDoc = candidate.getDoctor();
             if (candidateDoc == null || !candidateDoc.isActive()
-                    || !DoctorService.isAllowedSpecialty(candidateDoc.getSpecialty())) {
+                    || !ClinicSpecialty.isAllowed(candidateDoc.getSpecialty())) {
                 continue;
             }
             if (candidate.getEndTime() != null && candidate.getEndTime().isAfter(CLINIC_CLOSE_TIME)) {
                 continue;
             }
-            if (matchesSpecialty(candidateDoc, specialty)) {
+            if (ClinicSpecialty.matches(candidateDoc.getSpecialty(), specialty)) {
                 eligibleCandidates.add(candidate);
             }
         }
@@ -258,12 +252,12 @@ public class DoctorSlotsService {
     }
 
     public List<AvailableSlotOptionDTO> getAvailableSlotsByDepartmentAndDate(String department, LocalDate date) {
-        LocalDate targetDate = date != null ? date : LocalDate.now(CLINIC_ZONE);
-        LocalDate today = LocalDate.now(CLINIC_ZONE);
+        LocalDate targetDate = date != null ? date : LocalDate.now(ClinicTimeConstants.CLINIC_ZONE);
+        LocalDate today = LocalDate.now(ClinicTimeConstants.CLINIC_ZONE);
         if (targetDate.isBefore(today)) {
             return List.of();
         }
-        LocalTime now = LocalTime.now(CLINIC_ZONE);
+        LocalTime now = LocalTime.now(ClinicTimeConstants.CLINIC_ZONE);
 
         List<DoctorSlot> availableSlots = doctorSlotRepository.findAvailableSlotsByDate(targetDate);
         Map<String, Set<Long>> doctorIdsByTimeKey = new LinkedHashMap<>();
@@ -271,10 +265,10 @@ public class DoctorSlotsService {
 
         for (DoctorSlot slot : availableSlots) {
             Doctor doc = slot.getDoctor();
-            if (doc == null || !doc.isActive() || !DoctorService.isAllowedSpecialty(doc.getSpecialty())) {
+            if (doc == null || !doc.isActive() || !ClinicSpecialty.isAllowed(doc.getSpecialty())) {
                 continue;
             }
-            if (!matchesSpecialty(doc, department)) {
+            if (!ClinicSpecialty.matches(doc.getSpecialty(), department)) {
                 continue;
             }
             LocalTime start = slot.getStartTime();
@@ -326,7 +320,7 @@ public class DoctorSlotsService {
             throw new IllegalArgumentException("Thời lượng ca khám chỉ hỗ trợ 15, 30, 45 hoặc 60 phút");
         }
 
-        LocalDate today = LocalDate.now(CLINIC_ZONE);
+        LocalDate today = LocalDate.now(ClinicTimeConstants.CLINIC_ZONE);
         List<LocalDate> distinctDates = request.getDates().stream()
                 .filter(d -> d != null)
                 .distinct()
@@ -487,19 +481,5 @@ public class DoctorSlotsService {
                 specialty,
                 date,
                 false);
-    }
-
-    private boolean matchesSpecialty(Doctor doctor, String specialty) {
-        if (specialty == null || specialty.isBlank() || "ALL".equalsIgnoreCase(specialty.trim())
-                || "Đa khoa".equalsIgnoreCase(specialty.trim())) {
-            return true;
-        }
-        if (doctor == null || doctor.getSpecialty() == null) {
-            return false;
-        }
-        String docSpec = doctor.getSpecialty().trim().toLowerCase();
-        String target = specialty.trim().toLowerCase();
-        String strippedTarget = target.replaceFirst("^khoa\\s+", "").trim();
-        return docSpec.equals(target) || docSpec.contains(strippedTarget);
     }
 }

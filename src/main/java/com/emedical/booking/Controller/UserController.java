@@ -21,7 +21,6 @@ import com.emedical.booking.dto.UserDTO.CreateUserResponse;
 import com.emedical.booking.dto.UserDTO.LoginRequest;
 import com.emedical.booking.dto.UserDTO.LoginResponse;
 import com.emedical.booking.dto.UserDTO.LogoutRequest;
-import com.emedical.booking.dto.UserDTO.LogoutResponse;
 import com.emedical.booking.dto.UserDTO.RegisterRequest;
 import com.emedical.booking.dto.UserDTO.UpdateUserRequest;
 import com.emedical.booking.dto.UserDTO.VerifyOtpRequest;
@@ -30,6 +29,7 @@ import com.emedical.booking.dto.UserDTO.updateUserResponse;
 import com.emedical.booking.entity.Appoinment;
 import com.emedical.booking.entity.User;
 import com.emedical.booking.security.CustomUserDetailsService;
+import com.emedical.booking.security.SecurityHelper;
 import com.emedical.booking.security.SessionAuthenticationService;
 import com.emedical.booking.service.AppoinmentService;
 import com.emedical.booking.service.EmailService;
@@ -121,14 +121,8 @@ public class UserController {
         return loginUser(loginRequest, request, response);
     }
 
-    @PostMapping("/verify-otp")
-    public ResponseEntity<ResponseDTO<String>> verifyOtp(@RequestBody VerifyOtpRequest verifyOtpRequest) {
-        userService.verifyOtp(verifyOtpRequest);
-        return ResponseEntity.ok(new ResponseDTO<>(true, "Xác thực OTP thành công", "SUCCESS"));
-    }
-
     @PostMapping("/logout")
-    public ResponseEntity<ResponseDTO<LogoutResponse>> logoutUser(
+    public ResponseEntity<ResponseDTO<Void>> logoutUser(
             @RequestBody(required = false) LogoutRequest logoutRequest,
             HttpServletRequest request,
             HttpServletResponse response) {
@@ -144,10 +138,10 @@ public class UserController {
             @RequestParam(required = false) Long id,
             @RequestParam(required = false) String username,
             Authentication authentication) {
-        requireAuthenticated(authentication);
+        SecurityHelper.requireAuthenticated(authentication);
         String currentUsername;
         Long targetId = id;
-        if (isAdmin(authentication)) {
+        if (SecurityHelper.isAdmin(authentication)) {
             currentUsername = (username != null) ? username : authentication.getName();
         } else {
             User currentUser = userService.getByUsername(authentication.getName());
@@ -168,8 +162,8 @@ public class UserController {
     public ResponseEntity<ResponseDTO<Appoinment>> bookingUser(
             @RequestBody BookingRequest bookingRequest,
             Authentication authentication) {
-        requireAuthenticated(authentication);
-        if (!isAdmin(authentication)) {
+        SecurityHelper.requireAuthenticated(authentication);
+        if (!SecurityHelper.isAdmin(authentication)) {
             if (bookingRequest.getUsername() != null && !bookingRequest.getUsername().isBlank()
                     && !bookingRequest.getUsername().trim().equalsIgnoreCase(authentication.getName())) {
                 throw new AccessDeniedException("Bạn không thể đặt lịch thay cho người dùng khác");
@@ -184,9 +178,9 @@ public class UserController {
     public ResponseEntity<ResponseDTO<User>> getUserProfile(
             @RequestParam(required = false) String username,
             Authentication authentication) {
-        requireAuthenticated(authentication);
+        SecurityHelper.requireAuthenticated(authentication);
         String targetUsername;
-        if (isAdmin(authentication)) {
+        if (SecurityHelper.isAdmin(authentication)) {
             targetUsername = (username != null && !username.isBlank()) ? username : authentication.getName();
         } else {
             if (username != null && !username.isBlank() && !username.equalsIgnoreCase(authentication.getName())) {
@@ -200,7 +194,7 @@ public class UserController {
 
     @GetMapping("/all")
     public ResponseEntity<ResponseDTO<List<User>>> getAllUsers(Authentication authentication) {
-        requireAdmin(authentication);
+        SecurityHelper.requireAdmin(authentication);
         List<User> users = userService.getAllUsers();
         return ResponseEntity.ok(new ResponseDTO<>(true, "Get all users success", users));
     }
@@ -230,33 +224,15 @@ public class UserController {
     public ResponseEntity<ResponseDTO<deleteUserResponse>> deleteUser(
             @PathVariable("id") Long id,
             Authentication authentication) {
-        requireAdmin(authentication);
+        SecurityHelper.requireAdmin(authentication);
         User user = userService.deleteUser(id);
         return ResponseEntity.ok(
                 new ResponseDTO<>(true, "delete user is success", new deleteUserResponse(user.getUser_id())));
     }
 
-    private void requireAuthenticated(Authentication authentication) {
-        if (authentication == null || !authentication.isAuthenticated()) {
-            throw new AccessDeniedException("Vui lòng đăng nhập để tiếp tục");
-        }
-    }
-
-    private boolean isAdmin(Authentication authentication) {
-        return authentication != null && authentication.getAuthorities().stream()
-                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
-    }
-
-    private void requireAdmin(Authentication authentication) {
-        requireAuthenticated(authentication);
-        if (!isAdmin(authentication)) {
-            throw new AccessDeniedException("Chỉ quản trị viên mới có quyền thực hiện thao tác này");
-        }
-    }
-
     private void verifyUserOwnershipOrAdmin(Long targetUserId, Authentication authentication) {
-        requireAuthenticated(authentication);
-        if (isAdmin(authentication)) {
+        SecurityHelper.requireAuthenticated(authentication);
+        if (SecurityHelper.isAdmin(authentication)) {
             return;
         }
         User currentUser = userService.getByUsername(authentication.getName());

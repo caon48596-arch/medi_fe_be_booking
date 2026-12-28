@@ -2,58 +2,72 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
+  CheckCircle2,
   Eye,
   EyeOff,
   KeyRound,
+  Mail,
   Stethoscope,
-  User,
-  UserPlus,
 } from 'lucide-react';
 import hospitalHero from '../assets/hospital-hero.jpg';
 import { HOSPITAL_NAME } from './Navbar';
-import { authApi, userApi } from '../services/api';
+import { authApi } from '../services/api';
 
 const OTP_DURATION_SECONDS = 300; // 5 phút
-const VN_PHONE_REGEX = /^0[35789]\d{8}$/;
+const OTP_COOLDOWN_SECONDS = 60;
 
 export default function AuthPage({
   onLoginSuccess,
-  onBack,
   showToast,
-  defaultPortal = 'PATIENT',
   resetSignal = 0,
 }) {
-  const [portal, setPortal] = useState(defaultPortal === 'DOCTOR' ? 'DOCTOR' : 'PATIENT'); // 'PATIENT' | 'DOCTOR'
-  const [step, setStep] = useState('login'); // 'login' | 'register' | 'otp'
+  const [mode, setMode] = useState('login'); // 'login' | 'register' | 'reset'
+  const [step, setStep] = useState('form'); // 'form' | 'otp' (only for login 2FA)
+
+  // Login state
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
-  // Register patient state (chỉ 4 trường tinh gọn)
-  const [regForm, setRegForm] = useState({
-    username: '',
-    phone: '',
-    email: '',
-    password: '',
-  });
-  const [showRegPassword, setShowRegPassword] = useState(false);
-
-  // OTP state (6 digits)
+  // Login OTP state (6 digits)
   const [otpDigits, setOtpDigits] = useState(['', '', '', '', '', '']);
   const [maskedEmail, setMaskedEmail] = useState('');
   const [pendingUsername, setPendingUsername] = useState('');
   const [secondsLeft, setSecondsLeft] = useState(OTP_DURATION_SECONDS);
   const otpRefs = useRef([]);
 
+  // Doctor register state (chuyên khoa do Admin gán sau)
+  const [regForm, setRegForm] = useState({
+    email: '',
+    fullName: '',
+    password: '',
+    otp: '',
+  });
+  const [showRegPassword, setShowRegPassword] = useState(false);
+  const [regCooldown, setRegCooldown] = useState(0);
+  const [regOtpSent, setRegOtpSent] = useState(false);
+
+  // Doctor password reset state
+  const [resetForm, setResetForm] = useState({
+    email: '',
+    otp: '',
+    newPassword: '',
+  });
+  const [showResetPassword, setShowResetPassword] = useState(false);
+  const [resetCooldown, setResetCooldown] = useState(0);
+  const [resetOtpSent, setResetOtpSent] = useState(false);
+
   const [loading, setLoading] = useState(false);
+  const [sendingOtp, setSendingOtp] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [infoMsg, setInfoMsg] = useState('');
 
   useEffect(() => {
-    const nextPortal = defaultPortal === 'DOCTOR' ? 'DOCTOR' : 'PATIENT';
-    setPortal(nextPortal);
-    setStep('login');
+    setMode('login');
+    setStep('form');
     setErrorMsg('');
-  }, [defaultPortal, resetSignal]);
+    setInfoMsg('');
+  }, [resetSignal]);
 
   useEffect(() => {
     if (step !== 'otp') return undefined;
@@ -69,21 +83,39 @@ export default function AuthPage({
     }
   }, [step]);
 
+  useEffect(() => {
+    if (regCooldown <= 0) return undefined;
+    const timer = setInterval(() => {
+      setRegCooldown((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [regCooldown]);
+
+  useEffect(() => {
+    if (resetCooldown <= 0) return undefined;
+    const timer = setInterval(() => {
+      setResetCooldown((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [resetCooldown]);
+
   const formatCountdown = (sec) => {
     const m = Math.floor(sec / 60);
     const s = sec % 60;
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   };
 
-  const handleSwitchPortal = (nextPortal) => {
-    setPortal(nextPortal);
-    setStep('login');
+  const switchMode = (nextMode) => {
+    setMode(nextMode);
+    setStep('form');
     setErrorMsg('');
+    setInfoMsg('');
   };
 
   const handleLoginSubmit = async (e) => {
     e.preventDefault();
     setErrorMsg('');
+    setInfoMsg('');
     const trimmedId = identifier.trim();
     if (!trimmedId || !password) {
       setErrorMsg('Vui lòng nhập đầy đủ tài khoản và mật khẩu.');
@@ -95,7 +127,7 @@ export default function AuthPage({
       const res = await authApi.login({
         username: trimmedId,
         password,
-        portal,
+        portal: 'DOCTOR',
       });
 
       if (res.data?.requireOtp) {
@@ -108,7 +140,7 @@ export default function AuthPage({
         return;
       }
 
-      const resolvedRole = res.data?.roles?.[0] || 'ROLE_USER';
+      const resolvedRole = res.data?.roles?.[0] || 'ROLE_DOCTOR';
       onLoginSuccess(res.data?.username || trimmedId, resolvedRole);
     } catch (err) {
       setErrorMsg(err.message || 'Thông tin đăng nhập không hợp lệ.');
@@ -125,7 +157,6 @@ export default function AuthPage({
       setOtpDigits(next);
       return;
     }
-
     if (clean.length > 1) {
       const chars = clean.slice(0, 6).split('');
       const next = ['', '', '', '', '', ''];
@@ -133,11 +164,9 @@ export default function AuthPage({
         next[idx] = ch;
       });
       setOtpDigits(next);
-      const focusIdx = Math.min(chars.length, 5);
-      otpRefs.current[focusIdx]?.focus();
+      otpRefs.current[Math.min(chars.length, 5)]?.focus();
       return;
     }
-
     const next = [...otpDigits];
     next[index] = clean;
     setOtpDigits(next);
@@ -149,62 +178,46 @@ export default function AuthPage({
   const handleOtpKeyDown = (index, e) => {
     if (e.key === 'Backspace' && !otpDigits[index] && index > 0) {
       otpRefs.current[index - 1]?.focus();
-    } else if (e.key === 'ArrowLeft' && index > 0) {
-      otpRefs.current[index - 1]?.focus();
-    } else if (e.key === 'ArrowRight' && index < 5) {
-      otpRefs.current[index + 1]?.focus();
     }
   };
 
-  const handleVerifyOtp = async (e) => {
+  const handleVerifyLoginOtp = async (e) => {
     e.preventDefault();
     setErrorMsg('');
-    const otpCode = otpDigits.join('');
-    if (otpCode.length !== 6) {
-      setErrorMsg('Vui lòng nhập đầy đủ 6 chữ số OTP.');
-      return;
-    }
-    if (secondsLeft === 0) {
-      setErrorMsg('Mã OTP đã hết hạn. Vui lòng bấm gửi lại mã mới.');
+    const code = otpDigits.join('');
+    if (code.length !== 6) {
+      setErrorMsg('Vui lòng nhập đầy đủ mã OTP gồm 6 chữ số.');
       return;
     }
 
     setLoading(true);
     try {
-      const targetUser = pendingUsername || identifier.trim();
       const res = await authApi.verifyLoginOtp({
-        username: targetUser,
-        email: targetUser,
-        otp: Number(otpCode),
+        username: pendingUsername || identifier.trim(),
+        otp: Number(code),
       });
-
-      const resolvedRole = res.data?.roles?.[0] || 'ROLE_USER';
-      showToast?.('Xác thực OTP thành công.');
-      onLoginSuccess(res.data?.username || targetUser, resolvedRole);
+      const resolvedRole = res.data?.roles?.[0] || 'ROLE_DOCTOR';
+      showToast?.('Xác thực thành công! Chào mừng trở lại.');
+      onLoginSuccess(res.data?.username || pendingUsername, resolvedRole);
     } catch (err) {
-      setErrorMsg(err.message || 'Mã OTP không chính xác hoặc đã hết hạn.');
+      setErrorMsg(err.message || 'Mã OTP không đúng hoặc đã hết hạn.');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleResendOtp = async () => {
-    if (loading) return;
+  const handleResendLoginOtp = async () => {
     setErrorMsg('');
     setLoading(true);
     try {
       const res = await authApi.login({
         username: pendingUsername || identifier.trim(),
         password,
-        portal,
+        portal: 'DOCTOR',
       });
-      if (res.data?.email) {
-        setMaskedEmail(res.data.email);
-      }
       setOtpDigits(['', '', '', '', '', '']);
       setSecondsLeft(OTP_DURATION_SECONDS);
-      showToast?.(res.message || 'Đã gửi lại mã OTP mới về email.');
-      otpRefs.current[0]?.focus();
+      showToast?.(res.message || 'Đã gửi lại mã OTP mới tới email.');
     } catch (err) {
       setErrorMsg(err.message || 'Không thể gửi lại mã OTP.');
     } finally {
@@ -212,71 +225,144 @@ export default function AuthPage({
     }
   };
 
-  const handleRegisterPatient = async (e) => {
-    e.preventDefault();
+  const handleSendRegisterOtp = async () => {
     setErrorMsg('');
-    const cleanUsername = regForm.username.trim();
-    const cleanPhone = regForm.phone.replace(/[^0-9]/g, '');
-    const cleanEmail = regForm.email.trim();
-
-    if (!cleanUsername || !cleanPhone || !regForm.password) {
-      setErrorMsg('Vui lòng nhập tên đăng nhập, số điện thoại và mật khẩu.');
+    setInfoMsg('');
+    const email = regForm.email.trim();
+    if (!email || !email.includes('@')) {
+      setErrorMsg('Vui lòng nhập địa chỉ email bác sĩ hợp lệ trước khi gửi OTP.');
       return;
     }
-    if (!VN_PHONE_REGEX.test(cleanPhone)) {
-      setErrorMsg('Số điện thoại phải gồm 10 số Việt Nam (bắt đầu bằng 03, 05, 07, 08 hoặc 09).');
+    setSendingOtp(true);
+    try {
+      const res = await authApi.sendDoctorRegisterOtp(email);
+      setRegOtpSent(true);
+      setRegCooldown(res.data?.cooldownSeconds || OTP_COOLDOWN_SECONDS);
+      setInfoMsg(res.message || 'Mã OTP 6 số đã được gửi về email.');
+      showToast?.('Đã gửi mã OTP xác thực đăng ký.');
+    } catch (err) {
+      setErrorMsg(err.message || 'Không thể gửi mã OTP đăng ký.');
+    } finally {
+      setSendingOtp(false);
+    }
+  };
+
+  const handleDoctorRegisterSubmit = async (e) => {
+    e.preventDefault();
+    setErrorMsg('');
+    setInfoMsg('');
+    if (!regForm.email.trim() || !regForm.fullName.trim() || !regForm.password) {
+      setErrorMsg('Vui lòng nhập đầy đủ Email, Họ tên và Mật khẩu.');
+      return;
+    }
+    if (regForm.password.length < 6) {
+      setErrorMsg('Mật khẩu phải có ít nhất 6 ký tự.');
+      return;
+    }
+    if (!/^\d{6}$/.test(regForm.otp.trim())) {
+      setErrorMsg('Vui lòng nhập đúng mã OTP gồm 6 chữ số từ email.');
       return;
     }
 
     setLoading(true);
     try {
-      await userApi.register({
-        username: cleanUsername,
-        fullName: cleanUsername,
-        phone: cleanPhone,
-        email: cleanEmail || null,
+      const res = await authApi.registerDoctorWithOtp({
+        email: regForm.email.trim(),
+        fullName: regForm.fullName.trim(),
         password: regForm.password,
-        confirmPassword: regForm.password,
+        otp: regForm.otp.trim(),
       });
-      showToast?.('Đăng ký tài khoản bệnh nhân thành công! Vui lòng đăng nhập.');
-      setIdentifier(cleanUsername);
+      const registeredEmail = res.data?.email || regForm.email.trim();
+      showToast?.(res.message || 'Đăng ký Bác sĩ thành công!');
+      setIdentifier(registeredEmail);
       setPassword('');
-      setRegForm({
-        username: '',
-        phone: '',
-        email: '',
-        password: '',
-      });
-      setStep('login');
+      setRegForm({ email: '', fullName: '', password: '', otp: '' });
+      setRegOtpSent(false);
+      switchMode('login');
+      setInfoMsg(`Đăng ký thành công (${registeredEmail}). Vui lòng đăng nhập.`);
     } catch (err) {
-      setErrorMsg(err.message || 'Không thể đăng ký tài khoản.');
+      setErrorMsg(err.message || 'Không thể hoàn tất đăng ký Bác sĩ.');
     } finally {
       setLoading(false);
     }
   };
 
-  const isDoctorPortal = portal === 'DOCTOR';
+  const handleSendResetOtp = async () => {
+    setErrorMsg('');
+    setInfoMsg('');
+    const email = resetForm.email.trim();
+    if (!email || !email.includes('@')) {
+      setErrorMsg('Vui lòng nhập đúng email tài khoản Bác sĩ.');
+      return;
+    }
+    setSendingOtp(true);
+    try {
+      const res = await authApi.sendDoctorResetOtp(email);
+      setResetOtpSent(true);
+      setResetCooldown(res.data?.cooldownSeconds || OTP_COOLDOWN_SECONDS);
+      setInfoMsg(res.message || 'Mã OTP đặt lại mật khẩu đã được gửi về email.');
+      showToast?.('Đã gửi mã OTP đặt lại mật khẩu.');
+    } catch (err) {
+      setErrorMsg(err.message || 'Không thể gửi mã OTP đặt lại mật khẩu.');
+    } finally {
+      setSendingOtp(false);
+    }
+  };
+
+  const handleDoctorResetSubmit = async (e) => {
+    e.preventDefault();
+    setErrorMsg('');
+    setInfoMsg('');
+    if (!/^\d{6}$/.test(resetForm.otp.trim())) {
+      setErrorMsg('Vui lòng nhập đúng mã OTP 6 chữ số từ email.');
+      return;
+    }
+    if (!resetForm.newPassword || resetForm.newPassword.length < 6) {
+      setErrorMsg('Mật khẩu mới phải có ít nhất 6 ký tự.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const res = await authApi.resetDoctorPassword({
+        email: resetForm.email.trim(),
+        otp: resetForm.otp.trim(),
+        newPassword: resetForm.newPassword,
+      });
+      const resetEmail = resetForm.email.trim();
+      showToast?.(res.message || 'Đặt lại mật khẩu thành công!');
+      setIdentifier(resetEmail);
+      setPassword('');
+      setResetForm({ email: '', otp: '', newPassword: '' });
+      setResetOtpSent(false);
+      switchMode('login');
+      setInfoMsg('Đặt lại mật khẩu thành công. Vui lòng đăng nhập bằng mật khẩu mới.');
+    } catch (err) {
+      setErrorMsg(err.message || 'Không thể đặt lại mật khẩu.');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   return (
-    <section className="home-auth-stage" aria-label="Đăng nhập và Đăng ký">
+    <div className="home-auth-stage">
       <img
         src={hospitalHero}
-        alt={HOSPITAL_NAME}
+        alt={`Không gian ${HOSPITAL_NAME}`}
         className="home-auth-bg"
       />
       <div className="home-auth-overlay" aria-hidden="true" />
 
       <div className="home-auth-center">
-        <div className="auth-card">
-          {step === 'otp' ? (
-            <form onSubmit={handleVerifyOtp} className="otp-panel">
-              <div className="otp-icon">
-                <KeyRound size={24} />
+        <div className="auth-card auth-card--doctor">
+          {mode === 'login' && step === 'otp' ? (
+            <form onSubmit={handleVerifyLoginOtp} className="otp-panel">
+              <div className="otp-icon" aria-hidden="true">
+                <KeyRound size={22} />
               </div>
-              <h1 className="auth-title">Xác thực OTP</h1>
-              <p className="auth-subtitle" style={{ marginBottom: '12px' }}>
-                Nhập mã 6 số đã gửi tới{' '}
-                <strong>{maskedEmail || 'email của bạn'}</strong>
+              <h1 className="auth-title">Xác thực mã OTP</h1>
+              <p className="auth-subtitle" style={{ marginBottom: '8px' }}>
+                Nhập mã 6 số đã gửi tới email <strong>{maskedEmail || 'đã đăng ký'}</strong>
               </p>
 
               {errorMsg && (
@@ -286,36 +372,36 @@ export default function AuthPage({
                 </div>
               )}
 
-              <div className="otp-grid" role="group" aria-label="Mã OTP 6 số">
-                {otpDigits.map((digit, index) => (
+              <div className="otp-grid" role="group" aria-label="Mã OTP 6 chữ số">
+                {otpDigits.map((digit, idx) => (
                   <input
-                    key={index}
+                    key={idx}
                     ref={(el) => {
-                      otpRefs.current[index] = el;
+                      otpRefs.current[idx] = el;
                     }}
                     type="text"
                     inputMode="numeric"
                     maxLength={6}
-                    value={digit}
-                    onChange={(e) => handleOtpChange(index, e.target.value)}
-                    onKeyDown={(e) => handleOtpKeyDown(index, e)}
                     className="otp-box"
-                    aria-label={`Số thứ ${index + 1}`}
+                    value={digit}
+                    onChange={(e) => handleOtpChange(idx, e.target.value)}
+                    onKeyDown={(e) => handleOtpKeyDown(idx, e)}
+                    aria-label={`Số thứ ${idx + 1}`}
                   />
                 ))}
               </div>
 
               <div className="otp-meta">
                 <span>
-                  Hết hạn sau: <strong>{formatCountdown(secondsLeft)}</strong>
+                  Hiệu lực: <strong>{formatCountdown(secondsLeft)}</strong>
                 </span>
                 <button
                   type="button"
                   className="text-link-btn"
-                  onClick={handleResendOtp}
-                  disabled={loading}
+                  onClick={handleResendLoginOtp}
+                  disabled={loading || secondsLeft > 240}
                 >
-                  Gửi lại OTP
+                  Gửi lại mã
                 </button>
               </div>
 
@@ -330,9 +416,8 @@ export default function AuthPage({
               <button
                 type="button"
                 className="btn btn-ghost btn-block"
-                style={{ marginTop: '10px' }}
                 onClick={() => {
-                  setStep('login');
+                  setStep('form');
                   setErrorMsg('');
                 }}
               >
@@ -342,330 +427,321 @@ export default function AuthPage({
             </form>
           ) : (
             <>
-              {/* Bộ chuyển cổng riêng biệt: Bệnh nhân vs Dành cho Bác sĩ (Đăng nhập) */}
-              <div className="auth-portal-switcher" role="tablist" aria-label="Chọn cổng truy cập">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={!isDoctorPortal}
-                  className={`auth-portal-btn ${!isDoctorPortal ? 'active' : ''}`}
-                  onClick={() => handleSwitchPortal('PATIENT')}
-                >
-                  <User size={15} />
-                  <span>Bệnh nhân</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={isDoctorPortal}
-                  className={`auth-portal-btn ${isDoctorPortal ? 'active' : ''}`}
-                  onClick={() => handleSwitchPortal('DOCTOR')}
-                >
-                  <Stethoscope size={15} />
-                  <span>Dành cho Bác sĩ (Đăng nhập)</span>
-                </button>
+              <div className="doctor-auth-heading">
+                <Stethoscope size={22} color="#244d54" aria-hidden="true" />
+                <h1 className="auth-title" style={{ margin: 0 }}>
+                  Cổng Bác sĩ &amp; Quản trị
+                </h1>
               </div>
 
-              {isDoctorPortal ? (
-                <>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
-                    <Stethoscope size={20} color="#0284C7" />
-                    <h1 className="auth-title" style={{ margin: 0 }}>
-                      Cổng Bác sĩ &amp; Quản trị
-                    </h1>
+              {mode !== 'reset' && (
+                <div className="doctor-auth-tabs" role="tablist" aria-label="Tác vụ Cổng Bác sĩ">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={mode === 'login'}
+                    className={`doctor-auth-tab ${mode === 'login' ? 'is-active' : ''}`}
+                    onClick={() => switchMode('login')}
+                  >
+                    Đăng nhập
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={mode === 'register'}
+                    className={`doctor-auth-tab ${mode === 'register' ? 'is-active' : ''}`}
+                    onClick={() => switchMode('register')}
+                  >
+                    Đăng ký Bác sĩ
+                  </button>
+                </div>
+              )}
+
+              {errorMsg && (
+                <div className="inline-alert inline-alert-error" style={{ marginBottom: '12px' }}>
+                  <AlertCircle size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
+
+              {infoMsg && (
+                <div className="inline-alert inline-alert-info" style={{ marginBottom: '12px' }}>
+                  <CheckCircle2 size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
+                  <span>{infoMsg}</span>
+                </div>
+              )}
+
+              {mode === 'login' && (
+                <form onSubmit={handleLoginSubmit} className="form-stack">
+                  <div className="form-field">
+                    <label className="form-label" htmlFor="doctorLoginIdentifier">
+                      Gmail / Tên đăng nhập
+                    </label>
+                    <input
+                      id="doctorLoginIdentifier"
+                      type="text"
+                      className="form-control"
+                      value={identifier}
+                      onChange={(e) => setIdentifier(e.target.value)}
+                      placeholder="Ví dụ: bs.minh@gmail.com"
+                      autoComplete="username"
+                      required
+                    />
                   </div>
-                  <p className="auth-subtitle">
-                    Chỉ dành cho tài khoản bác sĩ / quản trị đã được cấp trong hệ thống.
-                  </p>
 
-                  {errorMsg && (
-                    <div className="inline-alert inline-alert-error" style={{ marginBottom: '14px' }}>
-                      <AlertCircle size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
-                      <span>{errorMsg}</span>
-                    </div>
-                  )}
-
-                  <form onSubmit={handleLoginSubmit} className="form-stack">
-                    <div className="form-field">
-                      <label className="form-label" htmlFor="doctorLoginIdentifier">
-                        Tên đăng nhập / SĐT / Email
-                      </label>
+                  <div className="form-field">
+                    <label className="form-label" htmlFor="doctorLoginPassword">
+                      Mật khẩu
+                    </label>
+                    <div className="input-with-action">
                       <input
-                        id="doctorLoginIdentifier"
-                        type="text"
+                        id="doctorLoginPassword"
+                        type={showPassword ? 'text' : 'password'}
                         className="form-control"
-                        value={identifier}
-                        onChange={(e) => setIdentifier(e.target.value)}
-                        placeholder="Nhập tài khoản hoặc email bác sĩ"
-                        autoComplete="username"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Nhập mật khẩu"
+                        autoComplete="current-password"
                         required
                       />
+                      <button
+                        type="button"
+                        className="input-icon-btn"
+                        onClick={() => setShowPassword((v) => !v)}
+                        aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                      >
+                        {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </button>
                     </div>
+                  </div>
 
-                    <div className="form-field">
-                      <label className="form-label" htmlFor="doctorLoginPassword">
-                        Mật khẩu
-                      </label>
-                      <div className="input-with-action">
-                        <input
-                          id="doctorLoginPassword"
-                          type={showPassword ? 'text' : 'password'}
-                          className="form-control"
-                          value={password}
-                          onChange={(e) => setPassword(e.target.value)}
-                          placeholder="Nhập mật khẩu"
-                          autoComplete="current-password"
-                          required
-                        />
-                        <button
-                          type="button"
-                          className="input-icon-btn"
-                          onClick={() => setShowPassword((v) => !v)}
-                          aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
-                          title={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
-                        >
-                          {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                        </button>
-                      </div>
-                    </div>
-
-                    <button
-                      type="submit"
-                      className="btn btn-primary btn-block"
-                      disabled={loading}
-                    >
-                      {loading ? 'Đang kiểm tra...' : 'Đăng nhập cổng Bác sĩ'}
-                    </button>
-                  </form>
-                </>
-              ) : step === 'register' ? (
-                <>
-                  <div className="auth-mode-tabs">
-                    <button
-                      type="button"
-                      className="auth-mode-tab"
-                      onClick={() => {
-                        setStep('login');
-                        setErrorMsg('');
-                      }}
-                    >
-                      Đăng nhập
-                    </button>
+                  <div className="auth-forgot-row">
                     <button
                       type="button"
-                      className="auth-mode-tab active"
-                      onClick={() => setErrorMsg('')}
+                      className="text-link-btn auth-forgot-link"
+                      onClick={() => switchMode('reset')}
                     >
-                      Đăng ký
+                      Quên mật khẩu?
                     </button>
                   </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
-                    <UserPlus size={20} color="#0284C7" />
-                    <h1 className="auth-title" style={{ margin: 0 }}>
-                      Đăng ký Bệnh nhân
-                    </h1>
-                  </div>
-                  <p className="auth-subtitle">
-                    Tạo nhanh tài khoản bằng tên đăng nhập và số điện thoại (email không bắt buộc)
-                  </p>
+                  <button
+                    type="submit"
+                    className="btn btn-primary btn-block"
+                    disabled={loading}
+                  >
+                    {loading ? 'Đang kiểm tra...' : 'Đăng nhập'}
+                  </button>
+                </form>
+              )}
 
-                  {errorMsg && (
-                    <div className="inline-alert inline-alert-error" style={{ marginBottom: '14px' }}>
-                      <AlertCircle size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
-                      <span>{errorMsg}</span>
-                    </div>
-                  )}
-
-                  <form onSubmit={handleRegisterPatient} className="form-stack">
-                    <div className="form-field">
-                      <label className="form-label" htmlFor="regUsername">
-                        Tên đăng nhập *
-                      </label>
+              {mode === 'register' && (
+                <form onSubmit={handleDoctorRegisterSubmit} className="form-stack">
+                  <div className="form-field">
+                    <label className="form-label" htmlFor="docRegEmail">
+                      Email bác sĩ (Gmail) *
+                    </label>
+                    <div className="otp-send-row">
                       <input
-                        id="regUsername"
-                        type="text"
-                        className="form-control"
-                        value={regForm.username}
-                        onChange={(e) => setRegForm({ ...regForm, username: e.target.value })}
-                        placeholder="benhnhan_an"
-                        autoComplete="username"
-                        required
-                      />
-                    </div>
-
-                    <div className="form-field">
-                      <label className="form-label" htmlFor="regPhone">
-                        Số điện thoại *
-                      </label>
-                      <input
-                        id="regPhone"
-                        type="tel"
-                        className="form-control"
-                        value={regForm.phone}
-                        onChange={(e) => setRegForm({ ...regForm, phone: e.target.value })}
-                        placeholder="0912345678"
-                        autoComplete="tel"
-                        required
-                      />
-                    </div>
-
-                    <div className="form-field">
-                      <label className="form-label" htmlFor="regEmail">
-                        Email (không bắt buộc)
-                      </label>
-                      <input
-                        id="regEmail"
+                        id="docRegEmail"
                         type="email"
                         className="form-control"
                         value={regForm.email}
-                        onChange={(e) => setRegForm({ ...regForm, email: e.target.value })}
-                        placeholder="Để trống nếu chưa có email"
-                        autoComplete="email"
-                      />
-                    </div>
-
-                    <div className="form-field">
-                      <label className="form-label" htmlFor="regPassword">
-                        Mật khẩu *
-                      </label>
-                      <div className="input-with-action">
-                        <input
-                          id="regPassword"
-                          type={showRegPassword ? 'text' : 'password'}
-                          className="form-control"
-                          value={regForm.password}
-                          onChange={(e) => setRegForm({ ...regForm, password: e.target.value })}
-                          placeholder="Nhập mật khẩu"
-                          autoComplete="new-password"
-                          required
-                        />
-                        <button
-                          type="button"
-                          className="input-icon-btn"
-                          onClick={() => setShowRegPassword((v) => !v)}
-                          aria-label={showRegPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
-                          title={showRegPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
-                        >
-                          {showRegPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                        </button>
-                      </div>
-                    </div>
-
-                    <button type="submit" className="btn btn-primary btn-block" disabled={loading}>
-                      {loading ? 'Đang tạo tài khoản...' : 'Đăng ký tài khoản'}
-                    </button>
-                  </form>
-                </>
-              ) : (
-                <>
-                  <div className="auth-mode-tabs">
-                    <button
-                      type="button"
-                      className="auth-mode-tab active"
-                      onClick={() => setErrorMsg('')}
-                    >
-                      Đăng nhập
-                    </button>
-                    <button
-                      type="button"
-                      className="auth-mode-tab"
-                      onClick={() => {
-                        setStep('register');
-                        setErrorMsg('');
-                      }}
-                    >
-                      Đăng ký
-                    </button>
-                  </div>
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
-                    <User size={20} color="#0284C7" />
-                    <h1 className="auth-title" style={{ margin: 0 }}>
-                      Đăng nhập Bệnh nhân
-                    </h1>
-                  </div>
-                  <p className="auth-subtitle">
-                    Quản lý lịch hẹn, hồ sơ sức khỏe và đặt lịch khám nhanh chóng
-                  </p>
-
-                  {errorMsg && (
-                    <div className="inline-alert inline-alert-error" style={{ marginBottom: '14px' }}>
-                      <AlertCircle size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
-                      <span>{errorMsg}</span>
-                    </div>
-                  )}
-
-                  <form onSubmit={handleLoginSubmit} className="form-stack">
-                    <div className="form-field">
-                      <label className="form-label" htmlFor="loginIdentifier">
-                        Tên đăng nhập / Số điện thoại / Email
-                      </label>
-                      <input
-                        id="loginIdentifier"
-                        type="text"
-                        className="form-control"
-                        value={identifier}
-                        onChange={(e) => setIdentifier(e.target.value)}
-                        placeholder="Nhập tên đăng nhập, SĐT hoặc email"
-                        autoComplete="username"
+                        onChange={(e) => setRegForm((p) => ({ ...p, email: e.target.value }))}
+                        placeholder="bacsi@gmail.com"
                         required
                       />
+                      <button
+                        type="button"
+                        className="btn btn-outline-primary otp-send-btn"
+                        disabled={sendingOtp || regCooldown > 0}
+                        onClick={handleSendRegisterOtp}
+                      >
+                        <Mail size={15} aria-hidden="true" />
+                        <span>
+                          {regCooldown > 0
+                            ? `${regCooldown}s`
+                            : sendingOtp
+                            ? 'Đang gửi...'
+                            : 'Gửi mã OTP'}
+                        </span>
+                      </button>
                     </div>
+                  </div>
 
-                    <div className="form-field">
-                      <label className="form-label" htmlFor="loginPassword">
-                        Mật khẩu
-                      </label>
-                      <div className="input-with-action">
-                        <input
-                          id="loginPassword"
-                          type={showPassword ? 'text' : 'password'}
-                          className="form-control"
-                          value={password}
-                          onChange={(e) => setPassword(e.target.value)}
-                          placeholder="Nhập mật khẩu"
-                          autoComplete="current-password"
-                          required
-                        />
-                        <button
-                          type="button"
-                          className="input-icon-btn"
-                          onClick={() => setShowPassword((v) => !v)}
-                          aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
-                          title={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
-                        >
-                          {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                        </button>
-                      </div>
+                  <div className="form-field">
+                    <label className="form-label" htmlFor="docRegName">
+                      Họ tên Bác sĩ *
+                    </label>
+                    <input
+                      id="docRegName"
+                      type="text"
+                      className="form-control"
+                      value={regForm.fullName}
+                      onChange={(e) => setRegForm((p) => ({ ...p, fullName: e.target.value }))}
+                      placeholder="BS. Nguyễn Văn An"
+                      required
+                    />
+                  </div>
+
+                  <div className="form-field">
+                    <label className="form-label" htmlFor="docRegPassword">
+                      Mật khẩu (tối thiểu 6 ký tự) *
+                    </label>
+                    <div className="input-with-action">
+                      <input
+                        id="docRegPassword"
+                        type={showRegPassword ? 'text' : 'password'}
+                        className="form-control"
+                        value={regForm.password}
+                        onChange={(e) => setRegForm((p) => ({ ...p, password: e.target.value }))}
+                        placeholder="Nhập mật khẩu"
+                        minLength={6}
+                        required
+                      />
+                      <button
+                        type="button"
+                        className="input-icon-btn"
+                        onClick={() => setShowRegPassword((v) => !v)}
+                        aria-label={showRegPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                      >
+                        {showRegPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </button>
                     </div>
+                  </div>
 
-                    <button
-                      type="submit"
-                      className="btn btn-primary btn-block"
-                      disabled={loading}
-                    >
-                      {loading ? 'Đang kiểm tra...' : 'Đăng nhập'}
-                    </button>
-                  </form>
-                </>
+                  <div className="form-field">
+                    <label className="form-label" htmlFor="docRegOtp">
+                      Mã OTP 6 số từ Email *
+                    </label>
+                    <input
+                      id="docRegOtp"
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      className="form-control"
+                      value={regForm.otp}
+                      onChange={(e) =>
+                        setRegForm((p) => ({ ...p, otp: e.target.value.replace(/\D/g, '') }))
+                      }
+                      placeholder={regOtpSent ? 'Nhập 6 chữ số trong hộp thư' : 'Bấm "Gửi mã OTP" ở trên'}
+                      required
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="btn btn-primary btn-block"
+                    disabled={loading}
+                  >
+                    {loading ? 'Đang đăng ký...' : 'Hoàn tất đăng ký Bác sĩ'}
+                  </button>
+                </form>
               )}
 
-              {onBack && (
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-block"
-                  style={{ marginTop: '12px' }}
-                  onClick={onBack}
-                >
-                  <ArrowLeft size={16} />
-                  <span>Quay lại đặt lịch khám</span>
-                </button>
+              {mode === 'reset' && (
+                <form onSubmit={handleDoctorResetSubmit} className="form-stack">
+                  <div className="form-field">
+                    <label className="form-label" htmlFor="docResetEmail">
+                      Email tài khoản Bác sĩ *
+                    </label>
+                    <div className="otp-send-row">
+                      <input
+                        id="docResetEmail"
+                        type="email"
+                        className="form-control"
+                        value={resetForm.email}
+                        onChange={(e) => setResetForm((p) => ({ ...p, email: e.target.value }))}
+                        placeholder="Ví dụ: bs.minh@gmail.com"
+                        required
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-outline-primary otp-send-btn"
+                        disabled={sendingOtp || resetCooldown > 0}
+                        onClick={handleSendResetOtp}
+                      >
+                        <Mail size={15} aria-hidden="true" />
+                        <span>
+                          {resetCooldown > 0
+                            ? `${resetCooldown}s`
+                            : sendingOtp
+                            ? 'Đang gửi...'
+                            : 'Gửi mã OTP'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="form-field">
+                    <label className="form-label" htmlFor="docResetOtp">
+                      Mã OTP 6 số từ Email *
+                    </label>
+                    <input
+                      id="docResetOtp"
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      className="form-control"
+                      value={resetForm.otp}
+                      onChange={(e) =>
+                        setResetForm((p) => ({ ...p, otp: e.target.value.replace(/\D/g, '') }))
+                      }
+                      placeholder={resetOtpSent ? 'Nhập 6 chữ số trong hộp thư' : 'Bấm "Gửi mã OTP" ở trên'}
+                      required
+                    />
+                  </div>
+
+                  <div className="form-field">
+                    <label className="form-label" htmlFor="docResetPassword">
+                      Mật khẩu mới (tối thiểu 6 ký tự) *
+                    </label>
+                    <div className="input-with-action">
+                      <input
+                        id="docResetPassword"
+                        type={showResetPassword ? 'text' : 'password'}
+                        className="form-control"
+                        value={resetForm.newPassword}
+                        onChange={(e) =>
+                          setResetForm((p) => ({ ...p, newPassword: e.target.value }))
+                        }
+                        placeholder="Nhập mật khẩu mới"
+                        minLength={6}
+                        required
+                      />
+                      <button
+                        type="button"
+                        className="input-icon-btn"
+                        onClick={() => setShowResetPassword((v) => !v)}
+                        aria-label={showResetPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                      >
+                        {showResetPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="btn btn-primary btn-block"
+                    disabled={loading}
+                  >
+                    {loading ? 'Đang cập nhật...' : 'Đặt lại mật khẩu'}
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-block"
+                    onClick={() => switchMode('login')}
+                  >
+                    <ArrowLeft size={16} />
+                    <span>Quay lại đăng nhập</span>
+                  </button>
+                </form>
               )}
             </>
           )}
         </div>
       </div>
-    </section>
+    </div>
   );
 }

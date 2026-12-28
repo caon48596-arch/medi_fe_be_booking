@@ -21,6 +21,7 @@ import com.emedical.booking.dto.UserDTO.BookingRequest;
 import com.emedical.booking.entity.Appoinment;
 import com.emedical.booking.entity.ChildProfile;
 import com.emedical.booking.entity.ChildVaccination;
+import com.emedical.booking.security.SecurityHelper;
 import com.emedical.booking.service.AppoinmentService;
 import com.emedical.booking.service.ChildProfileService;
 
@@ -36,8 +37,8 @@ public class ChildProfileController {
 
     @GetMapping
     public ResponseEntity<ResponseDTO<List<ChildProfile>>> listMyChildren(Authentication authentication) {
-        requireAuthenticated(authentication);
-        if (hasRole(authentication, "ROLE_DOCTOR") && !isAdmin(authentication)) {
+        SecurityHelper.requireAuthenticated(authentication);
+        if (SecurityHelper.isDoctor(authentication) && !SecurityHelper.isAdmin(authentication)) {
             List<ChildProfile> children = childProfileService.listChildrenForDoctor(authentication.getName());
             return ResponseEntity.ok(new ResponseDTO<>(true, "Lấy danh sách hồ sơ bé có lịch hẹn thành công", children));
         }
@@ -49,12 +50,12 @@ public class ChildProfileController {
     public ResponseEntity<ResponseDTO<ChildProfile>> getChild(
             @PathVariable Long id,
             Authentication authentication) {
-        requireAuthenticated(authentication);
-        if (hasRole(authentication, "ROLE_DOCTOR") && !isAdmin(authentication)) {
+        SecurityHelper.requireAuthenticated(authentication);
+        if (SecurityHelper.isDoctor(authentication) && !SecurityHelper.isAdmin(authentication)) {
             ChildProfile child = childProfileService.getChildForDoctor(id, authentication.getName());
             return ResponseEntity.ok(new ResponseDTO<>(true, "Lấy hồ sơ bé thành công", child));
         }
-        ChildProfile child = childProfileService.getChild(id, authentication.getName(), isAdmin(authentication));
+        ChildProfile child = childProfileService.getChild(id, authentication.getName(), SecurityHelper.isAdmin(authentication));
         return ResponseEntity.ok(new ResponseDTO<>(true, "Lấy hồ sơ bé thành công", child));
     }
 
@@ -62,7 +63,7 @@ public class ChildProfileController {
     public ResponseEntity<ResponseDTO<ChildProfile>> createChild(
             @RequestBody Map<String, Object> body,
             Authentication authentication) {
-        requireAuthenticated(authentication);
+        SecurityHelper.requireAuthenticated(authentication);
         rejectDoctorWrite(authentication);
         ChildProfile created = childProfileService.createChild(
                 authentication.getName(),
@@ -81,13 +82,13 @@ public class ChildProfileController {
             @PathVariable Long id,
             @RequestBody Map<String, Object> body,
             Authentication authentication) {
-        requireAuthenticated(authentication);
+        SecurityHelper.requireAuthenticated(authentication);
         rejectDoctorWrite(authentication);
         boolean weightProvided = body != null && body.containsKey("weightKg");
         ChildProfile updated = childProfileService.updateChild(
                 id,
                 authentication.getName(),
-                isAdmin(authentication),
+                SecurityHelper.isAdmin(authentication),
                 asString(body != null ? body.get("fullName") : null),
                 asLocalDate(body != null ? body.get("dateOfBirth") : null),
                 asString(body != null ? body.get("gender") : null),
@@ -103,9 +104,9 @@ public class ChildProfileController {
     public ResponseEntity<ResponseDTO<Void>> deleteChild(
             @PathVariable Long id,
             Authentication authentication) {
-        requireAuthenticated(authentication);
+        SecurityHelper.requireAuthenticated(authentication);
         rejectDoctorWrite(authentication);
-        childProfileService.deleteChild(id, authentication.getName(), isAdmin(authentication));
+        childProfileService.deleteChild(id, authentication.getName(), SecurityHelper.isAdmin(authentication));
         return ResponseEntity.ok(new ResponseDTO<>(true, "Đã xóa hồ sơ bé thành công", null));
     }
 
@@ -114,7 +115,7 @@ public class ChildProfileController {
             @PathVariable Long id,
             @RequestBody BookingRequest bookingRequest,
             Authentication authentication) {
-        requireAuthenticated(authentication);
+        SecurityHelper.requireAuthenticated(authentication);
         rejectDoctorWrite(authentication);
         if (bookingRequest == null) {
             throw new RuntimeException("Thông tin đặt lịch không hợp lệ");
@@ -129,12 +130,12 @@ public class ChildProfileController {
     public ResponseEntity<ResponseDTO<List<ChildVaccination>>> listVaccinations(
             @PathVariable Long id,
             Authentication authentication) {
-        requireAuthenticated(authentication);
+        SecurityHelper.requireAuthenticated(authentication);
         List<ChildVaccination> list = childProfileService.listVaccinations(
                 id,
                 authentication.getName(),
-                isAdmin(authentication),
-                hasRole(authentication, "ROLE_DOCTOR"));
+                SecurityHelper.isAdmin(authentication),
+                SecurityHelper.isDoctor(authentication));
         return ResponseEntity.ok(new ResponseDTO<>(true, "Lấy lịch tiêm chủng của bé thành công", list));
     }
 
@@ -143,12 +144,12 @@ public class ChildProfileController {
             @PathVariable Long id,
             @RequestBody Map<String, Object> body,
             Authentication authentication) {
-        requireAuthenticated(authentication);
+        SecurityHelper.requireAuthenticated(authentication);
         ChildVaccination created = childProfileService.createVaccination(
                 id,
                 authentication.getName(),
-                isAdmin(authentication),
-                hasRole(authentication, "ROLE_DOCTOR"),
+                SecurityHelper.isAdmin(authentication),
+                SecurityHelper.isDoctor(authentication),
                 asString(body != null ? body.get("vaccineName") : null),
                 asString(body != null ? body.get("doseNumber") : null),
                 asFlexibleLocalDate(body != null ? body.get("scheduledDate") : null, "Ngày dự kiến"),
@@ -164,15 +165,15 @@ public class ChildProfileController {
             @PathVariable Long vacId,
             @RequestBody Map<String, Object> body,
             Authentication authentication) {
-        requireAuthenticated(authentication);
+        SecurityHelper.requireAuthenticated(authentication);
         boolean scheduledProvided = body != null && body.containsKey("scheduledDate");
         boolean administeredProvided = body != null && body.containsKey("administeredDate");
         ChildVaccination updated = childProfileService.updateVaccination(
                 id,
                 vacId,
                 authentication.getName(),
-                isAdmin(authentication),
-                hasRole(authentication, "ROLE_DOCTOR"),
+                SecurityHelper.isAdmin(authentication),
+                SecurityHelper.isDoctor(authentication),
                 asString(body != null ? body.get("vaccineName") : null),
                 asString(body != null ? body.get("doseNumber") : null),
                 asFlexibleLocalDate(body != null ? body.get("scheduledDate") : null, "Ngày dự kiến"),
@@ -189,35 +190,20 @@ public class ChildProfileController {
             @PathVariable Long id,
             @PathVariable Long vacId,
             Authentication authentication) {
-        requireAuthenticated(authentication);
+        SecurityHelper.requireAuthenticated(authentication);
         childProfileService.deleteVaccination(
                 id,
                 vacId,
                 authentication.getName(),
-                isAdmin(authentication),
-                hasRole(authentication, "ROLE_DOCTOR"));
+                SecurityHelper.isAdmin(authentication),
+                SecurityHelper.isDoctor(authentication));
         return ResponseEntity.ok(new ResponseDTO<>(true, "Đã xóa mũi tiêm khỏi lịch tiêm chủng", null));
     }
 
-    private void requireAuthenticated(Authentication authentication) {
-        if (authentication == null || !authentication.isAuthenticated()) {
-            throw new AccessDeniedException("Vui lòng đăng nhập để tiếp tục");
-        }
-    }
-
     private void rejectDoctorWrite(Authentication authentication) {
-        if (hasRole(authentication, "ROLE_DOCTOR") && !isAdmin(authentication)) {
+        if (SecurityHelper.isDoctor(authentication) && !SecurityHelper.isAdmin(authentication)) {
             throw new AccessDeniedException("Bác sĩ chỉ có quyền xem hồ sơ bé có lịch hẹn với mình");
         }
-    }
-
-    private boolean isAdmin(Authentication authentication) {
-        return hasRole(authentication, "ROLE_ADMIN");
-    }
-
-    private boolean hasRole(Authentication authentication, String role) {
-        return authentication != null && authentication.getAuthorities().stream()
-                .anyMatch(a -> role.equals(a.getAuthority()));
     }
 
     private String asString(Object val) {

@@ -9,7 +9,11 @@
     "dev:frontend": "npm run dev:fe --prefix frontend",
     "build:frontend": "npm run build --prefix frontend",
     "build:backend": "npm run build:backend --prefix frontend",
-    "build": "npm run build:backend --prefix frontend && node -e \"const {spawn}=require('child_process'); const cmd=process.platform==='win32'?'mvnw.cmd':'./mvnw'; spawn(`${cmd} clean package -DskipTests`, {stdio:'inherit', shell:true}).on('exit', process.exit);\""
+    "build": "npm run build:backend --prefix frontend && node -e \"const {spawn}=require('child_process'); const cmd=process.platform==='win32'?'mvnw.cmd':'./mvnw'; spawn(`${cmd} clean package -DskipTests`, {stdio:'inherit', shell:true}).on('exit', process.exit);\"",
+    "prod": "docker compose up -d --build && docker compose ps && node -e \"console.log('\\nHe thong da san sang tai: http://localhost (Frontend) | http://localhost:8080 (Backend API)\\n')\"",
+    "prod:logs": "docker compose logs -f --tail=100",
+    "prod:down": "docker compose down",
+    "dev:local": "node scripts/dev-local.js"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"

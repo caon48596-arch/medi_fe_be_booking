@@ -7,13 +7,11 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
 import com.emedical.booking.dto.DoctorDTO.RegisterDoctorRequest;
-import com.emedical.booking.dto.DoctorDTO.logoutDoctorResquest;
 import com.emedical.booking.dto.UserDTO.LoginRequest;
-import com.emedical.booking.dto.UserDTO.VerifyOtpRequest;
 import com.emedical.booking.entity.Appoinment;
 import com.emedical.booking.entity.Doctor;
-import com.emedical.booking.entity.DoctorSlot;
 import com.emedical.booking.repository.DoctorRepository;
+import com.emedical.booking.util.ClinicSpecialty;
 
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
@@ -25,14 +23,13 @@ import lombok.extern.slf4j.Slf4j;
 @Transactional
 public class DoctorService {
 
-    public static final List<String> ALLOWED_SPECIALTIES = List.of("Nội tổng quát", "Nhi");
-    private static final String DEFAULT_SPECIALTY = "Nội tổng quát";
+    public static final List<String> ALLOWED_SPECIALTIES = ClinicSpecialty.ALLOWED_SPECIALTIES;
+    private static final String DEFAULT_SPECIALTY = ClinicSpecialty.INTERNAL;
     private static final String DEFAULT_ROOM = "Phòng 201 - Tầng 2";
 
     private final DoctorRepository doctorRepository;
     private final PasswordEncoder passwordEncoder;
     private final OtpService otpService;
-    private final DoctorSlotsService doctorSlotsService;
     private final AppoinmentService appoinmentService;
 
     public Doctor register(RegisterDoctorRequest registerDoctorRequest) {
@@ -116,30 +113,10 @@ public class DoctorService {
         return doctor;
     }
 
-    public boolean verifyOtp(VerifyOtpRequest request) {
-        String id = request.getUsername() != null && !request.getUsername().isBlank()
-                ? request.getUsername()
-                : request.getEmail();
-        verifyLoginOtp(id, request.getOtp());
-        return true;
-    }
-
-    public Doctor login(LoginRequest loginRequest) {
-        Doctor doctor = authenticateCredentials(loginRequest);
-        log.info("Bác sĩ đăng nhập thành công: {}", doctor.getUsername());
-        return doctor;
-    }
-
     public void logout(String username) {
         log.info("Đang xử lí đăng xuất tài khoản bác sĩ: {}", username);
         doctorRepository.findByUsername(username)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy tài khoản"));
-    }
-
-    public void logout(logoutDoctorResquest logoutDoctorResquest) {
-        if (logoutDoctorResquest != null) {
-            logout(logoutDoctorResquest.getUsername());
-        }
     }
 
     public Doctor getByUsername(String username) {
@@ -160,35 +137,7 @@ public class DoctorService {
     }
 
     public static boolean isAllowedSpecialty(String specialty) {
-        if (specialty == null || specialty.isBlank()) {
-            return false;
-        }
-        String normalized = specialty.trim().toLowerCase().replaceAll("\\s+", " ");
-        return "nội tổng quát".equals(normalized) || "nhi".equals(normalized);
-    }
-
-    public List<DoctorSlot> getDoctorSlots(String username) {
-        return doctorSlotsService.getSlotsByDoctorUsername(username);
-    }
-
-    public List<DoctorSlot> ReadingDoctoSlots(String username) {
-        return getDoctorSlots(username);
-    }
-
-    public List<Appoinment> getDoctorAppointments(Long doctorId) {
-        return appoinmentService.getAppointmentsByDoctor(doctorId);
-    }
-
-    public List<Appoinment> ReadingAppoinmentsUser(Long doctorId) {
-        return getDoctorAppointments(doctorId);
-    }
-
-    public List<Appoinment> rejectAppointment(Long doctorId, Long appointmentId) {
-        return appoinmentService.rejectAndReassignAppointment(doctorId, appointmentId);
-    }
-
-    public List<Appoinment> RejectAppointment(Long doctorId, Long appoinmentId) {
-        return rejectAppointment(doctorId, appoinmentId);
+        return ClinicSpecialty.isAllowed(specialty);
     }
 
     private Doctor authenticateCredentials(LoginRequest loginRequest) {
@@ -265,18 +214,115 @@ public class DoctorService {
     }
 
     public String normalizeAndValidateSpecialty(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return DEFAULT_SPECIALTY;
+        return ClinicSpecialty.normalizeAndValidate(raw);
+    }
+
+    public boolean sendDoctorRegisterOtp(String email) {
+        String cleanEmail = email == null ? "" : email.trim().toLowerCase();
+        if (cleanEmail.isEmpty() || !cleanEmail.contains("@")) {
+            throw new IllegalArgumentException("Vui lòng nhập địa chỉ email bác sĩ hợp lệ.");
         }
-        String normalized = raw.trim().toLowerCase().replaceAll("\\s+", " ");
-        if ("nội tổng quát".equals(normalized) || "khoa nội tổng quát".equals(normalized)) {
-            return "Nội tổng quát";
+        if (doctorRepository.findByEmailIgnoreCase(cleanEmail).isPresent()) {
+            throw new IllegalArgumentException("Email này đã được đăng ký cho tài khoản bác sĩ khác.");
         }
-        if ("nhi".equals(normalized) || "nhi khoa".equals(normalized) || "khoa nhi".equals(normalized)) {
-            return "Nhi";
+        return otpService.issueDoctorActionOtp(
+                "register",
+                cleanEmail,
+                "Mã OTP đăng ký tài khoản Bác sĩ",
+                "xác thực đăng ký tài khoản Bác sĩ");
+    }
+
+    public Doctor registerDoctorWithOtp(
+            String email,
+            String fullName,
+            String specialty,
+            String password,
+            String otp) {
+        String cleanEmail = email == null ? "" : email.trim().toLowerCase();
+        if (cleanEmail.isEmpty() || !cleanEmail.contains("@")) {
+            throw new IllegalArgumentException("Vui lòng nhập địa chỉ email hợp lệ.");
         }
-        throw new RuntimeException(
-                "Chuyên khoa không hợp lệ. Phòng khám Đa khoa An Tâm chỉ tiếp nhận 2 khoa: Nội tổng quát và Nhi");
+        if (doctorRepository.findByEmailIgnoreCase(cleanEmail).isPresent()) {
+            throw new IllegalArgumentException("Email này đã được đăng ký cho tài khoản bác sĩ khác.");
+        }
+        if (password == null || password.length() < 6) {
+            throw new IllegalArgumentException("Mật khẩu phải có ít nhất 6 ký tự.");
+        }
+
+        String normalizedSpecialty = (specialty != null && !specialty.isBlank())
+                ? normalizeAndValidateSpecialty(specialty)
+                : null;
+
+        otpService.verifyAndConsumeDoctorActionOtp("register", cleanEmail, otp);
+
+        String baseUsername = deriveDoctorUsername(fullName, cleanEmail);
+        String uniqueUsername = baseUsername;
+        int suffix = 1;
+        while (doctorRepository.existsByUsername(uniqueUsername)) {
+            uniqueUsername = baseUsername + "_" + suffix++;
+        }
+
+        Doctor doctor = Doctor.builder()
+                .username(uniqueUsername)
+                .email(cleanEmail)
+                .password(passwordEncoder.encode(password))
+                .specialty(normalizedSpecialty)
+                .room_number(DEFAULT_ROOM)
+                .price(150000)
+                .active(true)
+                .book(false)
+                .build();
+        Doctor saved = doctorRepository.save(doctor);
+        log.info("Đăng ký bác sĩ qua OTP Email thành công: {} ({})", saved.getUsername(), saved.getEmail());
+        return saved;
+    }
+
+    public boolean sendDoctorResetOtp(String email) {
+        String cleanEmail = email == null ? "" : email.trim().toLowerCase();
+        if (cleanEmail.isEmpty() || !cleanEmail.contains("@")) {
+            throw new IllegalArgumentException("Vui lòng nhập địa chỉ email bác sĩ hợp lệ.");
+        }
+        doctorRepository.findByEmailIgnoreCase(cleanEmail)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy tài khoản Bác sĩ khớp với email này."));
+        return otpService.issueDoctorActionOtp(
+                "reset",
+                cleanEmail,
+                "Mã OTP đặt lại mật khẩu Bác sĩ",
+                "đặt lại mật khẩu tài khoản Bác sĩ");
+    }
+
+    public void resetDoctorPasswordWithOtp(String email, String otp, String newPassword) {
+        String cleanEmail = email == null ? "" : email.trim().toLowerCase();
+        if (cleanEmail.isEmpty() || !cleanEmail.contains("@")) {
+            throw new IllegalArgumentException("Vui lòng nhập địa chỉ email hợp lệ.");
+        }
+        if (newPassword == null || newPassword.length() < 6) {
+            throw new IllegalArgumentException("Mật khẩu mới phải có ít nhất 6 ký tự.");
+        }
+        Doctor doctor = doctorRepository.findByEmailIgnoreCase(cleanEmail)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy tài khoản Bác sĩ khớp với email này."));
+
+        otpService.verifyAndConsumeDoctorActionOtp("reset", cleanEmail, otp);
+        doctor.setPassword(passwordEncoder.encode(newPassword));
+        doctorRepository.save(doctor);
+        log.info("Đã đặt lại mật khẩu cho bác sĩ {} qua OTP Email.", doctor.getEmail());
+    }
+
+    private String deriveDoctorUsername(String fullName, String email) {
+        String source = (fullName != null && !fullName.isBlank())
+                ? fullName.trim()
+                : email.substring(0, email.indexOf('@'));
+        String normalized = java.text.Normalizer.normalize(source, java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{M}", "")
+                .replace('đ', 'd')
+                .replace('Đ', 'D')
+                .toLowerCase()
+                .replaceAll("[^a-z0-9]+", "_")
+                .replaceAll("^_+|_+$", "");
+        if (normalized.isEmpty()) {
+            normalized = "bacsi";
+        }
+        return normalized.length() > 30 ? normalized.substring(0, 30) : normalized;
     }
 
     private Optional<Doctor> findByUsernameOrEmail(String identifier) {

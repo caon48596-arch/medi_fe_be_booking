@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.emedical.booking.dto.ResponseDTO.ResponseDTO;
 import com.emedical.booking.entity.PatientHealthMetric;
+import com.emedical.booking.security.SecurityHelper;
 import com.emedical.booking.service.PatientHealthService;
 
 import lombok.RequiredArgsConstructor;
@@ -32,8 +33,10 @@ public class PatientHealthController {
     public ResponseEntity<ResponseDTO<PatientHealthMetric>> createMetric(
             @RequestBody Map<String, Object> body,
             Authentication authentication) {
-        requireAuthenticated(authentication);
-        if (!hasRole(authentication, "ROLE_USER") || hasRole(authentication, "ROLE_DOCTOR") || isAdmin(authentication)) {
+        SecurityHelper.requireAuthenticated(authentication);
+        if (!SecurityHelper.hasRole(authentication, SecurityHelper.ROLE_USER)
+                || SecurityHelper.isDoctor(authentication)
+                || SecurityHelper.isAdmin(authentication)) {
             throw new AccessDeniedException("Chỉ tài khoản bệnh nhân / phụ huynh (ROLE_USER) mới tự ghi chỉ số sức khỏe");
         }
         PatientHealthMetric created = patientHealthService.createMetric(
@@ -50,8 +53,8 @@ public class PatientHealthController {
 
     @GetMapping
     public ResponseEntity<ResponseDTO<List<PatientHealthMetric>>> listMyMetrics(Authentication authentication) {
-        requireAuthenticated(authentication);
-        if (!hasRole(authentication, "ROLE_USER")) {
+        SecurityHelper.requireAuthenticated(authentication);
+        if (!SecurityHelper.hasRole(authentication, SecurityHelper.ROLE_USER)) {
             throw new AccessDeniedException("Vui lòng dùng endpoint /patient/{id} cho bác sĩ hoặc quản trị viên");
         }
         List<PatientHealthMetric> list = patientHealthService.listMyMetrics(authentication.getName());
@@ -62,12 +65,12 @@ public class PatientHealthController {
     public ResponseEntity<ResponseDTO<List<PatientHealthMetric>>> listPatientMetrics(
             @PathVariable Long patientUserId,
             Authentication authentication) {
-        requireAuthenticated(authentication);
+        SecurityHelper.requireAuthenticated(authentication);
         List<PatientHealthMetric> list = patientHealthService.listPatientMetrics(
                 patientUserId,
                 authentication.getName(),
-                isAdmin(authentication),
-                hasRole(authentication, "ROLE_DOCTOR"));
+                SecurityHelper.isAdmin(authentication),
+                SecurityHelper.isDoctor(authentication));
         return ResponseEntity.ok(new ResponseDTO<>(true, "Lấy lịch sử chỉ số sức khỏe bệnh nhân thành công", list));
     }
 
@@ -75,37 +78,22 @@ public class PatientHealthController {
     public ResponseEntity<ResponseDTO<Void>> deleteMetric(
             @PathVariable Long id,
             Authentication authentication) {
-        requireAuthenticated(authentication);
-        if (hasRole(authentication, "ROLE_DOCTOR") && !isAdmin(authentication)) {
+        SecurityHelper.requireAuthenticated(authentication);
+        if (SecurityHelper.isDoctor(authentication) && !SecurityHelper.isAdmin(authentication)) {
             throw new AccessDeniedException("Bác sĩ không có quyền xóa chỉ số sức khỏe của bệnh nhân");
         }
-        patientHealthService.deleteMetric(id, authentication.getName(), isAdmin(authentication));
+        patientHealthService.deleteMetric(id, authentication.getName(), SecurityHelper.isAdmin(authentication));
         return ResponseEntity.ok(new ResponseDTO<>(true, "Đã xóa bản ghi chỉ số sức khỏe", null));
     }
 
     @GetMapping("/follow-ups")
     public ResponseEntity<ResponseDTO<List<Map<String, Object>>>> listFollowUps(Authentication authentication) {
-        requireAuthenticated(authentication);
+        SecurityHelper.requireAuthenticated(authentication);
         List<Map<String, Object>> list = patientHealthService.listFollowUps(
                 authentication.getName(),
-                isAdmin(authentication),
-                hasRole(authentication, "ROLE_DOCTOR"));
+                SecurityHelper.isAdmin(authentication),
+                SecurityHelper.isDoctor(authentication));
         return ResponseEntity.ok(new ResponseDTO<>(true, "Lấy danh sách lịch tái khám thành công", list));
-    }
-
-    private void requireAuthenticated(Authentication authentication) {
-        if (authentication == null || !authentication.isAuthenticated()) {
-            throw new AccessDeniedException("Vui lòng đăng nhập để tiếp tục");
-        }
-    }
-
-    private boolean isAdmin(Authentication authentication) {
-        return hasRole(authentication, "ROLE_ADMIN");
-    }
-
-    private boolean hasRole(Authentication authentication, String role) {
-        return authentication != null && authentication.getAuthorities().stream()
-                .anyMatch(a -> role.equals(a.getAuthority()));
     }
 
     private String asString(Object val) {

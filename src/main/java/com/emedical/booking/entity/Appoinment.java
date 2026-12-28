@@ -101,4 +101,10 @@ public class Appoinment implements Serializable {
 
     @Column(name = "completed_at")
     private LocalDateTime completedAt;
+
+    @Column(name = "queue_order")
+    private Integer queueOrder;
+
+    @Column(name = "no_show_note", length = 500)
+    private String noShowNote;
 }

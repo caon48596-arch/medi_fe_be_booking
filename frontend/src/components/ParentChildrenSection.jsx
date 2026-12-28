@@ -3,29 +3,13 @@ import { Activity, Baby, CalendarClock, CalendarPlus, Edit3, Plus, Printer, Refr
 import ChildVaccinationModal from './ChildVaccinationModal';
 import MedicalDocumentPrintModal from './MedicalDocumentPrintModal';
 import { childApi, healthMetricsApi, medicalRecordsApi, userApi } from '../services/api';
-
-const getTodayVN = () => {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Ho_Chi_Minh',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(new Date());
-  const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
-  return `${map.year}-${map.month}-${map.day}`;
-};
-
-const formatDateVN = (isoDate) => {
-  if (!isoDate) return '--';
-  const parts = String(isoDate).split('-');
-  if (parts.length !== 3) return isoDate;
-  return `${parts[2]}/${parts[1]}/${parts[0]}`;
-};
-
-const formatTimeShort = (timeStr) => {
-  if (!timeStr) return '--:--';
-  return String(timeStr).slice(0, 5);
-};
+import {
+  getTodayVN,
+  formatDateVN,
+  formatTimeShort,
+  formatPatientAge as formatAgeValue,
+  getStatusBadge as getStatusBadgeMeta,
+} from '../utils/formatters';
 
 const computeAgeFromDob = (dobStr) => {
   if (!dobStr) return null;
@@ -58,15 +42,8 @@ const computeAgeFromDob = (dobStr) => {
   return `${years} tuổi`;
 };
 
-const formatAppointmentAge = (app) => {
-  if (app?.patientAge === 0 && app?.patientAgeMonths != null) {
-    return `${app.patientAgeMonths} tháng tuổi`;
-  }
-  if (app?.patientAge != null) {
-    return `${app.patientAge} tuổi`;
-  }
-  return null;
-};
+const formatAppointmentAge = (app) =>
+  formatAgeValue(app?.patientAge, app?.patientAgeMonths, null);
 
 export default function ParentChildrenSection({ currentUser, showToast, onBookForChild }) {
   const [children, setChildren] = useState([]);
@@ -112,36 +89,49 @@ export default function ParentChildrenSection({ currentUser, showToast, onBookFo
   );
 
   useEffect(() => {
-    loadAll();
+    let cancelled = false;
+    loadAll(() => cancelled);
+    return () => {
+      cancelled = true;
+    };
   }, [currentUser]);
 
-  const loadAll = async () => {
+  const loadAll = async (isCancelled = () => false) => {
+    const checkCancelled = () => typeof isCancelled === 'function' && isCancelled();
     await Promise.all([
-      loadChildren(),
-      loadAppointments(),
-      loadHealthMetrics(),
-      loadFollowUps(),
+      loadChildren(checkCancelled),
+      loadAppointments(checkCancelled),
+      loadHealthMetrics(checkCancelled),
+      loadFollowUps(checkCancelled),
     ]);
   };
 
-  const loadHealthMetrics = async () => {
+  const loadHealthMetrics = async (isCancelled = () => false) => {
     setLoadingMetrics(true);
     try {
       const res = await healthMetricsApi.listMy();
+      if (isCancelled()) return;
       setHealthMetrics(Array.isArray(res.data) ? res.data : []);
-    } catch {
+    } catch (err) {
+      if (isCancelled()) return;
       setHealthMetrics([]);
+      showToast?.(err.message || 'Không tải được chỉ số sức khỏe.', 'error');
     } finally {
-      setLoadingMetrics(false);
+      if (!isCancelled()) {
+        setLoadingMetrics(false);
+      }
     }
   };
 
-  const loadFollowUps = async () => {
+  const loadFollowUps = async (isCancelled = () => false) => {
     try {
       const res = await healthMetricsApi.listFollowUps();
+      if (isCancelled()) return;
       setFollowUps(Array.isArray(res.data) ? res.data : []);
-    } catch {
+    } catch (err) {
+      if (isCancelled()) return;
       setFollowUps([]);
+      showToast?.(err.message || 'Không tải được lịch tái khám.', 'error');
     }
   };
 
@@ -191,34 +181,43 @@ export default function ParentChildrenSection({ currentUser, showToast, onBookFo
     }
   };
 
-  const loadChildren = async () => {
+  const loadChildren = async (isCancelled = () => false) => {
     setLoadingChildren(true);
     try {
       const res = await childApi.list();
+      if (isCancelled()) return;
       setChildren(Array.isArray(res.data) ? res.data : []);
     } catch (err) {
+      if (isCancelled()) return;
       showToast?.(err.message || 'Không tải được danh sách hồ sơ bé.', 'error');
     } finally {
-      setLoadingChildren(false);
+      if (!isCancelled()) {
+        setLoadingChildren(false);
+      }
     }
   };
 
-  const loadAppointments = async () => {
+  const loadAppointments = async (isCancelled = () => false) => {
     setLoadingAppointments(true);
     try {
       const [appsRes, recsRes] = await Promise.all([
         userApi.getAppointments(currentUser),
         medicalRecordsApi.read().catch(() => ({ data: [] })),
       ]);
+      if (isCancelled()) return;
       const list = Array.isArray(appsRes.data) ? appsRes.data : [];
       list.sort((a, b) => (b.appoinments_id || 0) - (a.appoinments_id || 0));
       setAppointments(list);
       setMedicalRecords(Array.isArray(recsRes.data) ? recsRes.data : []);
-    } catch {
+    } catch (err) {
+      if (isCancelled()) return;
       setAppointments([]);
       setMedicalRecords([]);
+      showToast?.(err.message || 'Không tải được danh sách lịch hẹn.', 'error');
     } finally {
-      setLoadingAppointments(false);
+      if (!isCancelled()) {
+        setLoadingAppointments(false);
+      }
     }
   };
 
@@ -306,14 +305,8 @@ export default function ParentChildrenSection({ currentUser, showToast, onBookFo
   };
 
   const getStatusBadge = (status) => {
-    if (status === 'COMPLETED') return <span className="badge badge-completed">Đã khám</span>;
-    if (status === 'CANCELLED' || (status && status.startsWith('REJECT'))) {
-      return <span className="badge badge-cancelled">Đã hủy</span>;
-    }
-    if (status === 'PENDING' || status === 'REASSIGNED_PENDING') {
-      return <span className="badge badge-empty">Chờ xác nhận</span>;
-    }
-    return <span className="badge badge-confirmed">Đã xác nhận</span>;
+    const meta = getStatusBadgeMeta(status);
+    return <span className={meta.className}>{meta.label}</span>;
   };
 
   return (
@@ -322,14 +315,14 @@ export default function ParentChildrenSection({ currentUser, showToast, onBookFo
         <div>
           <h1 className="page-title">Hồ sơ bé &amp; Lịch sử khám</h1>
           <p className="page-subtitle">
-            Xin chào phụ huynh <strong>{currentUser}</strong> — Quản lý hồ sơ bé (tuổi tự tính theo ngày sinh) và đặt lịch nhanh
+            Xin chào bệnh nhân <strong>{currentUser}</strong> — Quản lý hồ sơ bé (tuổi tự tính theo ngày sinh) và đặt lịch nhanh
           </p>
         </div>
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
           <button
             type="button"
             className="btn btn-secondary btn-sm"
-            onClick={loadAll}
+            onClick={() => loadAll()}
             disabled={loadingChildren || loadingAppointments}
           >
             <RefreshCw size={14} />
@@ -346,7 +339,7 @@ export default function ParentChildrenSection({ currentUser, showToast, onBookFo
       <div className="card">
         <div className="card-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Baby size={18} color="#0284C7" />
+            <Baby size={18} color="#244d54" />
             <h2 className="card-title">Danh sách hồ sơ bé ({children.length})</h2>
           </div>
         </div>
@@ -509,7 +502,7 @@ export default function ParentChildrenSection({ currentUser, showToast, onBookFo
       <div className="card">
         <div className="card-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <CalendarClock size={18} color="#0284C7" />
+            <CalendarClock size={18} color="#244d54" />
             <h2 className="card-title">Lịch tái khám ({followUps.length})</h2>
           </div>
         </div>
@@ -556,7 +549,7 @@ export default function ParentChildrenSection({ currentUser, showToast, onBookFo
       <div className="card">
         <div className="card-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Activity size={18} color="#0284C7" />
+            <Activity size={18} color="#244d54" />
             <h2 className="card-title">Theo dõi sức khỏe: Huyết áp &amp; Đường huyết</h2>
           </div>
         </div>

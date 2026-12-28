@@ -1,196 +1,203 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
-  CalendarCheck,
+  CheckCircle2,
   Clock,
-  HeartPulse,
-  MapPin,
-  Phone,
-  Search,
-  ShieldCheck,
-  Stethoscope,
+  MessageCircle,
+  Send,
 } from 'lucide-react';
-import clinicHero from '../assets/hospital-hero.jpg';
+import InteractiveBodyMap from './InteractiveBodyMap';
 import { HOSPITAL_NAME } from './Navbar';
+import { BOOKING_STEPS, PHARMACY_ITEMS } from '../constants/clinicHomeContent';
+import { consultationApi } from '../services/api';
 
-const SPECIALTIES = [
-  {
-    name: 'Nội tổng quát',
-    desc: 'Khám, theo dõi huyết áp, đường huyết, hô hấp, tiêu hóa và tư vấn tái khám cho người lớn.',
-  },
-  {
-    name: 'Nhi',
-    desc: 'Khám và chăm sóc sức khỏe trẻ em, theo dõi cân nặng, dị ứng và lịch tiêm chủng.',
-  },
-];
+export default function ClinicHomePage({ onBookNow, onBookSpecialty }) {
+  const [consultPhone, setConsultPhone] = useState('');
+  const [consultNote, setConsultNote] = useState('');
+  const [consultError, setConsultError] = useState('');
+  const [consultSubmitting, setConsultSubmitting] = useState(false);
+  const [consultSubmitted, setConsultSubmitted] = useState(false);
 
-const BOOKING_STEPS = [
-  {
-    step: 'Bước 1',
-    title: 'Chọn chuyên khoa & giờ khám',
-    desc: 'Chọn chuyên khoa (Nội tổng quát / Nhi), ngày khám và khung giờ phù hợp — hệ thống tự động sắp xếp bác sĩ.',
-  },
-  {
-    step: 'Bước 2',
-    title: 'Điền thông tin cơ bản',
-    desc: 'Chỉ cần họ tên, số điện thoại và triệu chứng — hoàn toàn không cần tạo tài khoản.',
-  },
-  {
-    step: 'Bước 3',
-    title: 'Nhận mã hẹn & đến khám',
-    desc: 'Lưu mã đặt lịch để tra cứu lại bất cứ lúc nào và đến phòng khám đúng giờ hẹn.',
-  },
-];
+  const handleSelectSpecialty = (selection) => {
+    if (typeof onBookSpecialty === 'function') {
+      onBookSpecialty(selection);
+      return;
+    }
+    onBookNow?.();
+  };
 
-export default function ClinicHomePage({ onBookNow, onLookup }) {
+  const handleConsultSubmit = async (e) => {
+    e.preventDefault();
+    const digits = consultPhone.replace(/[^0-9]/g, '');
+    if (digits.length < 8) {
+      setConsultError('Vui lòng nhập số điện thoại hợp lệ (tối thiểu 8 chữ số).');
+      return;
+    }
+    setConsultError('');
+    setConsultSubmitting(true);
+    try {
+      await consultationApi.submitPublic({
+        phone: consultPhone.trim(),
+        symptomNote: consultNote.trim(),
+      });
+      setConsultSubmitted(true);
+      setConsultNote('');
+    } catch (err) {
+      setConsultError(err.message || 'Không gửi được yêu cầu tư vấn. Vui lòng thử lại.');
+    } finally {
+      setConsultSubmitting(false);
+    }
+  };
+
   return (
-    <div className="clinic-home">
-      {/* Hero section */}
-      <section className="clinic-hero card" aria-labelledby="clinic-hero-title">
-        <div className="clinic-hero-content">
-          <div className="clinic-hero-badge">
-            <ShieldCheck size={16} aria-hidden="true" />
-            <span>{HOSPITAL_NAME}</span>
-          </div>
-
-          <h1 id="clinic-hero-title" className="clinic-hero-title">
-            Khám chữa bệnh tận tâm, đặt lịch nhanh gọn cho mọi gia đình
+    <div className="clinic-home clinic-home--compact">
+      {/* 1. Hero gọn thoáng — không lặp lại nút Đặt lịch / Lịch sử với Navbar */}
+      <section className="clinic-hero-compact" aria-labelledby="clinic-hero-title">
+        <div className="clinic-hero-compact-copy">
+          <span className="clinic-hero-hours">
+            <Clock size={14} aria-hidden="true" />
+            <span>Mở cửa 07:30 – 20:00 mỗi ngày</span>
+          </span>
+          <h1 id="clinic-hero-title" className="clinic-hero-compact-title">
+            {HOSPITAL_NAME}
           </h1>
-
-          <p className="clinic-hero-desc">
-            <strong>{HOSPITAL_NAME}</strong> cung cấp dịch vụ thăm
-            khám 2 chuyên khoa trọng tâm (Nội tổng quát và Nhi) với quy trình rõ ràng, chữ lớn dễ đọc, thân thiện
-            với người lớn tuổi và không cần tạo tài khoản khi đặt lịch.
+          <p className="clinic-hero-compact-sub">
+            Chạm chọn vùng khó chịu bên dưới để đặt lịch khám nhanh bằng số điện thoại.
           </p>
-
-          <div className="clinic-hero-actions">
-            <button
-              type="button"
-              className="btn btn-primary clinic-cta-primary"
-              onClick={onBookNow}
-            >
-              <CalendarCheck size={20} aria-hidden="true" />
-              <span>Đặt lịch khám ngay</span>
-            </button>
-
-            <button
-              type="button"
-              className="btn btn-outline-primary clinic-cta-secondary"
-              onClick={onLookup}
-            >
-              <Search size={18} aria-hidden="true" />
-              <span>Tra cứu lịch hẹn</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="clinic-hero-media">
-          <img
-            src={clinicHero}
-            alt={`Không gian ${HOSPITAL_NAME}`}
-            className="clinic-hero-img"
-          />
         </div>
       </section>
 
-      {/* Khối 1: Chuyên khoa nổi bật */}
-      <section className="clinic-section card" aria-labelledby="specialties-title">
-        <div className="clinic-section-head">
-          <div className="clinic-section-icon">
-            <Stethoscope size={20} aria-hidden="true" />
+      {/* 2. Trọng tâm ưu tiên: Interactive Body Map (Người lớn / Trẻ em + Nhánh cây) */}
+      <InteractiveBodyMap onBookSpecialty={handleSelectSpecialty} />
+
+      {/* 3. Thanh các bước thu gọn (01 → 02 → 03) */}
+      <section className="clinic-steps-strip clinic-steps-strip--slim" aria-label="Các bước đặt lịch khám">
+        {BOOKING_STEPS.map((item) => (
+          <div key={item.num} className="clinic-steps-strip-item">
+            <span className="clinic-steps-strip-num">{item.num}</span>
+            <span className="clinic-steps-strip-label">{item.label}</span>
           </div>
-          <div>
-            <h2 id="specialties-title" className="clinic-section-title">
-              Chuyên khoa nổi bật tại Phòng khám Đa khoa
-            </h2>
-            <p className="clinic-section-subtitle">
-              Đội ngũ bác sĩ giàu kinh nghiệm, thăm khám nhẹ nhàng và giải thích rõ ràng.
-            </p>
-          </div>
+        ))}
+      </section>
+
+      {/* 4. Nhà thuốc & Tư vấn online */}
+      <section className="clinic-section clinic-pharmacy-band" aria-labelledby="pharmacy-title">
+        <div className="clinic-section-header">
+          <h2 id="pharmacy-title" className="clinic-section-title">
+            Nhà thuốc Phòng khám &amp; Chăm sóc sức khỏe
+          </h2>
+          <p className="clinic-section-subtitle">
+            Các nhóm sản phẩm hỗ trợ sức khỏe và gói kiểm tra cơ bản tại phòng khám.
+          </p>
         </div>
 
-        <div className="clinic-specialties-grid">
-          {SPECIALTIES.map((item) => (
-            <div key={item.name} className="clinic-info-box">
-              <div className="clinic-info-box-title">
-                <HeartPulse size={17} color="#0284C7" aria-hidden="true" />
-                <span>{item.name}</span>
+        <div className="clinic-pharmacy-grid">
+          {PHARMACY_ITEMS.map((item) => {
+            const Icon = item.icon;
+            return (
+              <article key={item.name} className="clinic-pharmacy-card">
+                <div className="clinic-pharmacy-top">
+                  <div className="clinic-pharmacy-icon" aria-hidden="true">
+                    <Icon size={20} />
+                  </div>
+                  <span
+                    className={`clinic-pill-badge ${
+                      item.badgeTone === 'mint'
+                        ? 'clinic-pill-badge--mint'
+                        : 'clinic-pill-badge--teal'
+                    }`}
+                  >
+                    {item.badge}
+                  </span>
+                </div>
+                <h3 className="clinic-pharmacy-name">{item.name}</h3>
+                <p className="clinic-pharmacy-desc">{item.desc}</p>
+              </article>
+            );
+          })}
+        </div>
+
+        {/* Mục Tư vấn online (khác với Đặt lịch khám trực tiếp) */}
+        <div className="online-consult-box" id="tu-van-online">
+          <div className="online-consult-head">
+            <div className="online-consult-icon" aria-hidden="true">
+              <MessageCircle size={20} />
+            </div>
+            <div>
+              <h3 className="online-consult-title">Tư vấn online</h3>
+              <p className="online-consult-sub">
+                Đăng ký tư vấn trực tuyến với chuyên viên — <strong>không phải</strong> đặt lịch khám trực tiếp tại phòng khám.
+              </p>
+            </div>
+          </div>
+
+          {consultSubmitted ? (
+            <div className="online-consult-success" role="status" aria-live="polite">
+              <CheckCircle2 size={20} aria-hidden="true" />
+              <div>
+                <strong>Đã ghi nhận yêu cầu tư vấn online!</strong>
+                <p>
+                  Chuyên viên sẽ liên hệ qua số <strong>{consultPhone}</strong> trong thời gian sớm nhất.
+                </p>
               </div>
-              <p className="clinic-info-box-desc">{item.desc}</p>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  setConsultSubmitted(false);
+                  setConsultPhone('');
+                }}
+              >
+                Gửi yêu cầu khác
+              </button>
             </div>
-          ))}
-        </div>
-      </section>
+          ) : (
+            <form onSubmit={handleConsultSubmit} className="online-consult-form">
+              <div className="form-field">
+                <label className="form-label" htmlFor="consultPhoneInput">
+                  Số điện thoại *
+                </label>
+                <input
+                  id="consultPhoneInput"
+                  type="tel"
+                  inputMode="tel"
+                  className="form-control"
+                  value={consultPhone}
+                  onChange={(e) => {
+                    setConsultPhone(e.target.value);
+                    if (consultError) setConsultError('');
+                  }}
+                  placeholder="Nhập SĐT để chuyên viên gọi lại"
+                  required
+                />
+              </div>
 
-      {/* Khối 2: Quy trình đặt lịch 3 bước đơn giản */}
-      <section className="clinic-section card" aria-labelledby="steps-title">
-        <div className="clinic-section-head">
-          <div className="clinic-section-icon">
-            <CalendarCheck size={20} aria-hidden="true" />
-          </div>
-          <div>
-            <h2 id="steps-title" className="clinic-section-title">
-              Quy trình đặt lịch 3 bước đơn giản
-            </h2>
-            <p className="clinic-section-subtitle">
-              Không cần tạo tài khoản, không cần nhớ mật khẩu — thao tác xong trong 1 phút.
-            </p>
-          </div>
-        </div>
+              <div className="form-field">
+                <label className="form-label" htmlFor="consultNoteInput">
+                  Triệu chứng / nội dung cần tư vấn (không bắt buộc)
+                </label>
+                <input
+                  id="consultNoteInput"
+                  type="text"
+                  className="form-control"
+                  value={consultNote}
+                  onChange={(e) => setConsultNote(e.target.value)}
+                  placeholder="Ví dụ: Tư vấn thuốc huyết áp, ho kéo dài..."
+                  maxLength={250}
+                />
+              </div>
 
-        <div className="clinic-steps-grid">
-          {BOOKING_STEPS.map((item) => (
-            <div key={item.step} className="clinic-step-card">
-              <span className="clinic-step-badge">{item.step}</span>
-              <h3 className="clinic-step-title">{item.title}</h3>
-              <p className="clinic-step-desc">{item.desc}</p>
-            </div>
-          ))}
-        </div>
-      </section>
+              <button type="submit" className="btn btn-primary online-consult-btn" disabled={consultSubmitting}>
+                <Send size={16} aria-hidden="true" />
+                <span>{consultSubmitting ? 'Đang gửi...' : 'Gửi yêu cầu tư vấn'}</span>
+              </button>
 
-      {/* Khối 3: Giờ làm việc & Địa chỉ / Hotline phòng khám */}
-      <section className="clinic-section card" aria-labelledby="contact-title">
-        <div className="clinic-section-head">
-          <div className="clinic-section-icon">
-            <Clock size={20} aria-hidden="true" />
-          </div>
-          <div>
-            <h2 id="contact-title" className="clinic-section-title">
-              Giờ làm việc &amp; Liên hệ Phòng khám Đa khoa
-            </h2>
-            <p className="clinic-section-subtitle">
-              Quý khách có thể đến trực tiếp hoặc gọi hotline để được hướng dẫn tận tình.
-            </p>
-          </div>
-        </div>
-
-        <div className="clinic-contact-grid">
-          <div className="clinic-contact-item">
-            <div className="clinic-contact-label">
-              <Clock size={17} color="#0284C7" aria-hidden="true" />
-              <span>Giờ làm việc</span>
-            </div>
-            <p className="clinic-contact-value">Thứ 2 – Chủ nhật: 07:30 – 20:00</p>
-            <p className="clinic-contact-note">Phục vụ liên tục buổi sáng, buổi chiều và buổi tối</p>
-          </div>
-
-          <div className="clinic-contact-item">
-            <div className="clinic-contact-label">
-              <MapPin size={17} color="#0284C7" aria-hidden="true" />
-              <span>Địa chỉ phòng khám</span>
-            </div>
-            <p className="clinic-contact-value">215 Hồng Bàng, Phường 11, Quận 5, TP.HCM</p>
-            <p className="clinic-contact-note">Khu vực tiếp đón tầng trệt, có lối đi thuận tiện</p>
-          </div>
-
-          <div className="clinic-contact-item">
-            <div className="clinic-contact-label">
-              <Phone size={17} color="#0284C7" aria-hidden="true" />
-              <span>Hotline hỗ trợ</span>
-            </div>
-            <p className="clinic-contact-value">(028) 3855 4137</p>
-            <p className="clinic-contact-note">Hỗ trợ đặt lịch và tra cứu cho người lớn tuổi</p>
-          </div>
+              {consultError && (
+                <p className="online-consult-error" role="alert">
+                  {consultError}
+                </p>
+              )}
+            </form>
+          )}
         </div>
       </section>
     </div>

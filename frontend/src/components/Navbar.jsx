@@ -1,5 +1,5 @@
 import React from 'react';
-import { Cross, LogIn, LogOut, User } from 'lucide-react';
+import { Cross, LogOut, Stethoscope, User } from 'lucide-react';
 
 export const HOSPITAL_NAME = 'Phòng khám Đa khoa An Tâm';
 
@@ -10,6 +10,9 @@ const getMobileScreenTitle = (currentView, currentRole, doctorMobileTab, adminAc
     if (doctorMobileTab === 'exam' || doctorMobileTab === 'rx') return 'Bàn khám HIS';
     return 'Hàng đợi khám';
   }
+  if (currentRole === 'ROLE_STAFF') {
+    return 'Quầy CSKH & Thuốc';
+  }
   if (currentRole === 'ROLE_ADMIN') {
     if (adminActiveTab === 'appointments') return 'Quản lý lịch hẹn';
     if (adminActiveTab === 'doctors') return 'Quản lý bác sĩ';
@@ -18,7 +21,7 @@ const getMobileScreenTitle = (currentView, currentRole, doctorMobileTab, adminAc
     return 'Tổng quan quản trị';
   }
   if (currentView === 'patient-booking') return 'Đặt lịch khám';
-  if (currentView === 'patient-lookup') return 'Tra cứu lịch hẹn';
+  if (currentView === 'patient-lookup') return 'Lịch khám bệnh';
   if (currentView === 'parent-children') return 'Hồ sơ & Sức khỏe';
   return 'Phòng khám An Tâm';
 };
@@ -68,7 +71,7 @@ export default function Navbar({
               </button>
               <button
                 type="button"
-                className={`nav-tab-btn desktop-only-nav ${currentView === 'patient-booking' ? 'active' : ''}`}
+                className={`btn btn-mint btn-sm desktop-only-nav nav-book-cta ${currentView === 'patient-booking' ? 'is-active' : ''}`}
                 onClick={() => onNavigate('patient-booking')}
               >
                 Đặt lịch khám
@@ -78,22 +81,17 @@ export default function Navbar({
                 className={`nav-tab-btn desktop-only-nav ${currentView === 'patient-lookup' ? 'active' : ''}`}
                 onClick={() => onNavigate('patient-lookup')}
               >
-                Tra cứu lịch hẹn
+                Lịch sử đặt lịch khám bệnh
               </button>
+              <span className="nav-staff-divider" aria-hidden="true" />
               <button
                 type="button"
-                className="btn btn-outline-primary btn-sm navbar-auth-btn"
+                className="nav-staff-link"
                 onClick={() => onNavigate('auth-doctor')}
+                title="Cổng đăng nhập dành cho Bác sĩ và Nhân viên y tế"
               >
-                <span>Dành cho Bác sĩ</span>
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm navbar-auth-btn"
-                onClick={() => onNavigate('auth')}
-              >
-                <LogIn size={15} />
-                <span>Đăng nhập</span>
+                <Stethoscope size={14} aria-hidden="true" />
+                <span>Cổng Bác sĩ</span>
               </button>
             </>
           ) : (
@@ -113,6 +111,14 @@ export default function Navbar({
                   onClick={() => onNavigate('doctor')}
                 >
                   Bàn khám HIS
+                </button>
+              ) : currentRole === 'ROLE_STAFF' ? (
+                <button
+                  type="button"
+                  className={`nav-tab-btn desktop-only-nav ${currentView === 'staff' ? 'active' : ''}`}
+                  onClick={() => onNavigate('staff')}
+                >
+                  Quầy CSKH &amp; Thuốc
                 </button>
               ) : (
                 <>
@@ -142,7 +148,7 @@ export default function Navbar({
                     className={`nav-tab-btn desktop-only-nav ${currentView === 'patient-lookup' ? 'active' : ''}`}
                     onClick={() => onNavigate('patient-lookup')}
                   >
-                    Tra cứu lịch hẹn
+                    Lịch sử đặt lịch khám bệnh
                   </button>
                 </>
               )}
@@ -154,6 +160,8 @@ export default function Navbar({
                     ? `Admin · ${currentUser}`
                     : currentRole === 'ROLE_DOCTOR'
                     ? `BS. ${currentUser}`
+                    : currentRole === 'ROLE_STAFF'
+                    ? `NV. ${currentUser}`
                     : currentUser}
                 </span>
               </div>

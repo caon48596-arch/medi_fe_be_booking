@@ -1,23 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Calendar, CopyCheck, FileText, Filter, RefreshCw, X } from 'lucide-react';
 import { medicalRecordsApi } from '../services/api';
-
-const formatDateVN = (isoDate) => {
-  if (!isoDate) return '--';
-  const parts = String(isoDate).split('-');
-  if (parts.length !== 3) return isoDate;
-  return `${parts[2]}/${parts[1]}/${parts[0]}`;
-};
-
-export const parsePrescriptionItems = (itemsJson) => {
-  if (!itemsJson) return [];
-  try {
-    const parsed = typeof itemsJson === 'string' ? JSON.parse(itemsJson) : itemsJson;
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-};
+import { formatDateVN, parsePrescriptionItems } from '../utils/formatters';
 
 export default function PatientHistoryModal({
   appointment,
@@ -33,7 +17,7 @@ export default function PatientHistoryModal({
   const [selectedId, setSelectedId] = useState(null);
   const [includeDiagnosisAndNote, setIncludeDiagnosisAndNote] = useState(false);
 
-  const loadHistory = async () => {
+  const fetchHistory = async (isCancelled = () => false) => {
     if (!appointment?.appoinments_id) return;
     setLoading(true);
     try {
@@ -42,6 +26,7 @@ export default function PatientHistoryModal({
       if (toDate) params.to = toDate;
       if (departmentFilter) params.department = departmentFilter;
       const res = await medicalRecordsApi.getPatientHistory(params);
+      if (isCancelled()) return;
       const list = Array.isArray(res.data) ? res.data : [];
       setRecords(list);
       if (list.length > 0) {
@@ -52,15 +37,24 @@ export default function PatientHistoryModal({
         setSelectedId(null);
       }
     } catch (err) {
+      if (isCancelled()) return;
       showToast?.(err.message || 'Không tải được lịch sử khám bệnh nhân.', 'error');
       setRecords([]);
     } finally {
-      setLoading(false);
+      if (!isCancelled()) {
+        setLoading(false);
+      }
     }
   };
 
+  const loadHistory = () => fetchHistory();
+
   useEffect(() => {
-    loadHistory();
+    let cancelled = false;
+    fetchHistory(() => cancelled);
+    return () => {
+      cancelled = true;
+    };
   }, [appointment?.appoinments_id, fromDate, toDate, departmentFilter]);
 
   const selectedRecord = useMemo(
@@ -85,7 +79,7 @@ export default function PatientHistoryModal({
         <div className="modal-header">
           <div>
             <h3 className="modal-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <FileText size={18} color="#0284C7" />
+              <FileText size={18} color="#244d54" />
               <span>Lịch sử khám từng lần &amp; Dùng toa cũ</span>
             </h3>
             <div className="td-muted" style={{ marginTop: '2px' }}>

@@ -21,6 +21,7 @@ import com.emedical.booking.dto.Medical_recorDTO.Medical_recordReponse;
 import com.emedical.booking.dto.ResponseDTO.ResponseDTO;
 import com.emedical.booking.entity.Doctor;
 import com.emedical.booking.entity.Medical_records;
+import com.emedical.booking.security.SecurityHelper;
 import com.emedical.booking.service.DoctorService;
 import com.emedical.booking.service.Medical_recordsService;
 
@@ -38,8 +39,8 @@ public class Medical_recordsController {
     public ResponseEntity<ResponseDTO<Medical_records>> createMedical(
             @RequestBody Medical_recordReponse medical_recordReponse,
             Authentication authentication) {
-        requireDoctorOrAdmin(authentication);
-        if (!isAdmin(authentication)) {
+        SecurityHelper.requireDoctorOrAdmin(authentication, "Chỉ bác sĩ hoặc quản trị viên mới có quyền thao tác hồ sơ bệnh án");
+        if (!SecurityHelper.isAdmin(authentication)) {
             Doctor currentDoctor = doctorService.getByUsername(authentication.getName());
             if (medical_recordReponse.getDoctorId() != null
                     && !medical_recordReponse.getDoctorId().equals(currentDoctor.getDoctor_id())) {
@@ -56,7 +57,7 @@ public class Medical_recordsController {
         Medical_records medical_records = medical_recordsService.createMedical(
                 medical_recordReponse,
                 authentication.getName(),
-                isAdmin(authentication));
+                SecurityHelper.isAdmin(authentication));
         return ResponseEntity.ok(new ResponseDTO<>(true, "Creating medical record successfully", medical_records));
     }
 
@@ -64,12 +65,12 @@ public class Medical_recordsController {
     public ResponseEntity<ResponseDTO<Medical_records>> getMedicalRecordById(
             @PathVariable Long id,
             Authentication authentication) {
-        requireAuthenticated(authentication);
+        SecurityHelper.requireAuthenticated(authentication);
         Medical_records record = medical_recordsService.getMedicalRecordById(
                 id,
                 authentication.getName(),
-                isAdmin(authentication),
-                hasRole(authentication, "ROLE_DOCTOR"));
+                SecurityHelper.isAdmin(authentication),
+                SecurityHelper.isDoctor(authentication));
         return ResponseEntity.ok(new ResponseDTO<>(true, "Lấy phiếu khám thành công", record));
     }
 
@@ -77,12 +78,12 @@ public class Medical_recordsController {
     public ResponseEntity<ResponseDTO<Medical_records>> getMedicalRecordByAppointmentId(
             @PathVariable Long appointmentId,
             Authentication authentication) {
-        requireAuthenticated(authentication);
+        SecurityHelper.requireAuthenticated(authentication);
         Medical_records record = medical_recordsService.getMedicalRecordByAppointmentId(
                 appointmentId,
                 authentication.getName(),
-                isAdmin(authentication),
-                hasRole(authentication, "ROLE_DOCTOR"));
+                SecurityHelper.isAdmin(authentication),
+                SecurityHelper.isDoctor(authentication));
         return ResponseEntity.ok(new ResponseDTO<>(true, "Lấy phiếu khám theo lịch hẹn thành công", record));
     }
 
@@ -95,7 +96,7 @@ public class Medical_recordsController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(required = false) String department,
             Authentication authentication) {
-        requireAuthenticated(authentication);
+        SecurityHelper.requireAuthenticated(authentication);
         List<Medical_records> history = medical_recordsService.getPatientHistory(
                 appointmentId,
                 patientId,
@@ -104,8 +105,8 @@ public class Medical_recordsController {
                 to,
                 department,
                 authentication.getName(),
-                isAdmin(authentication),
-                hasRole(authentication, "ROLE_DOCTOR"));
+                SecurityHelper.isAdmin(authentication),
+                SecurityHelper.isDoctor(authentication));
         return ResponseEntity.ok(new ResponseDTO<>(true, "Lấy lịch sử khám bệnh nhân thành công", history));
     }
 
@@ -114,15 +115,15 @@ public class Medical_recordsController {
             @RequestBody(required = false) Medical_recordReponse medical_recordReponse,
             @RequestParam(required = false) Long medicalRecordId,
             Authentication authentication) {
-        requireAuthenticated(authentication);
+        SecurityHelper.requireAuthenticated(authentication);
         Long targetRecordId = medicalRecordId != null
                 ? medicalRecordId
                 : (medical_recordReponse != null ? medical_recordReponse.getMedical_recordId() : null);
 
         List<Medical_records> records;
-        if (isAdmin(authentication)) {
+        if (SecurityHelper.isAdmin(authentication)) {
             records = medical_recordsService.readMedicalRecords(targetRecordId);
-        } else if (hasRole(authentication, "ROLE_DOCTOR")) {
+        } else if (SecurityHelper.isDoctor(authentication)) {
             records = medical_recordsService.readMedicalRecordsForDoctor(authentication.getName(), targetRecordId);
         } else {
             records = medical_recordsService.readMedicalRecordsForPatient(authentication.getName(), targetRecordId);
@@ -134,8 +135,8 @@ public class Medical_recordsController {
     public ResponseEntity<ResponseDTO<Medical_records>> updateMedical_records(
             @RequestBody Medical_recordReponse medical_recordReponse,
             Authentication authentication) {
-        requireDoctorOrAdmin(authentication);
-        if (!isAdmin(authentication)) {
+        SecurityHelper.requireDoctorOrAdmin(authentication, "Chỉ bác sĩ hoặc quản trị viên mới có quyền thao tác hồ sơ bệnh án");
+        if (!SecurityHelper.isAdmin(authentication)) {
             medical_recordsService.verifyDoctorOwnership(
                     medical_recordReponse.getMedical_recordId(),
                     authentication.getName());
@@ -149,36 +150,14 @@ public class Medical_recordsController {
             @PathVariable(required = false) Long id,
             @RequestBody(required = false) Medical_recordReponse medical_recordReponse,
             Authentication authentication) {
-        requireDoctorOrAdmin(authentication);
+        SecurityHelper.requireDoctorOrAdmin(authentication, "Chỉ bác sĩ hoặc quản trị viên mới có quyền thao tác hồ sơ bệnh án");
         Long targetRecordId = id != null
                 ? id
                 : (medical_recordReponse != null ? medical_recordReponse.getMedical_recordId() : null);
-        if (!isAdmin(authentication)) {
+        if (!SecurityHelper.isAdmin(authentication)) {
             medical_recordsService.verifyDoctorOwnership(targetRecordId, authentication.getName());
         }
         Medical_records medical_records = medical_recordsService.deleteMedicalRecord(targetRecordId);
         return ResponseEntity.ok(new ResponseDTO<>(true, "Deleting medical record successfully", medical_records));
-    }
-
-    private void requireAuthenticated(Authentication authentication) {
-        if (authentication == null || !authentication.isAuthenticated()) {
-            throw new AccessDeniedException("Vui lòng đăng nhập để tiếp tục");
-        }
-    }
-
-    private void requireDoctorOrAdmin(Authentication authentication) {
-        requireAuthenticated(authentication);
-        if (!isAdmin(authentication) && !hasRole(authentication, "ROLE_DOCTOR")) {
-            throw new AccessDeniedException("Chỉ bác sĩ hoặc quản trị viên mới có quyền thao tác hồ sơ bệnh án");
-        }
-    }
-
-    private boolean isAdmin(Authentication authentication) {
-        return hasRole(authentication, "ROLE_ADMIN");
-    }
-
-    private boolean hasRole(Authentication authentication, String role) {
-        return authentication != null && authentication.getAuthorities().stream()
-                .anyMatch(a -> role.equals(a.getAuthority()));
     }
 }

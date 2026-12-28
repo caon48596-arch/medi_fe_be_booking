@@ -18,6 +18,8 @@ import com.emedical.booking.repository.ChildProfileRepository;
 import com.emedical.booking.repository.ChildVaccinationRepository;
 import com.emedical.booking.repository.DoctorRepository;
 import com.emedical.booking.repository.UserRepository;
+import com.emedical.booking.util.ClinicTextUtils;
+import com.emedical.booking.util.ClinicTimeConstants;
 
 import lombok.RequiredArgsConstructor;
 
@@ -75,16 +77,16 @@ public class ChildProfileService {
         User parent = getUserByUsername(username);
         validateChildInput(fullName, dateOfBirth, weightKg, true);
 
-        LocalDateTime now = LocalDateTime.now(AppoinmentService.CLINIC_ZONE);
+        LocalDateTime now = LocalDateTime.now(ClinicTimeConstants.CLINIC_ZONE);
         ChildProfile child = ChildProfile.builder()
                 .parent(parent)
                 .fullName(fullName.trim())
                 .dateOfBirth(dateOfBirth)
-                .gender(trimToNull(gender))
+                .gender(ClinicTextUtils.trimToNull(gender))
                 .weightKg(weightKg)
-                .allergies(trimToNull(allergies))
-                .vaccinationNote(trimToNull(vaccinationNote))
-                .notes(trimToNull(notes))
+                .allergies(ClinicTextUtils.trimToNull(allergies))
+                .vaccinationNote(ClinicTextUtils.trimToNull(vaccinationNote))
+                .notes(ClinicTextUtils.trimToNull(notes))
                 .createdAt(now)
                 .updatedAt(now)
                 .build();
@@ -117,21 +119,21 @@ public class ChildProfileService {
             child.setDateOfBirth(dateOfBirth);
         }
         if (gender != null) {
-            child.setGender(trimToNull(gender));
+            child.setGender(ClinicTextUtils.trimToNull(gender));
         }
         if (weightProvided) {
             child.setWeightKg(weightKg);
         }
         if (allergies != null) {
-            child.setAllergies(trimToNull(allergies));
+            child.setAllergies(ClinicTextUtils.trimToNull(allergies));
         }
         if (vaccinationNote != null) {
-            child.setVaccinationNote(trimToNull(vaccinationNote));
+            child.setVaccinationNote(ClinicTextUtils.trimToNull(vaccinationNote));
         }
         if (notes != null) {
-            child.setNotes(trimToNull(notes));
+            child.setNotes(ClinicTextUtils.trimToNull(notes));
         }
-        child.setUpdatedAt(LocalDateTime.now(AppoinmentService.CLINIC_ZONE));
+        child.setUpdatedAt(LocalDateTime.now(ClinicTimeConstants.CLINIC_ZONE));
         return childProfileRepository.save(child);
     }
 
@@ -182,16 +184,16 @@ public class ChildProfileService {
             throw new RuntimeException("Tên vắc-xin không được để trống");
         }
         String normalizedStatus = normalizeVaccinationStatus(status, administeredDate);
-        LocalDateTime now = LocalDateTime.now(AppoinmentService.CLINIC_ZONE);
+        LocalDateTime now = LocalDateTime.now(ClinicTimeConstants.CLINIC_ZONE);
 
         ChildVaccination vac = ChildVaccination.builder()
                 .childProfile(child)
                 .vaccineName(vaccineName.trim())
-                .doseNumber(trimToNull(doseNumber))
+                .doseNumber(ClinicTextUtils.trimToNull(doseNumber))
                 .scheduledDate(scheduledDate)
                 .administeredDate(administeredDate)
                 .status(normalizedStatus)
-                .notes(trimToNull(notes))
+                .notes(ClinicTextUtils.trimToNull(notes))
                 .recordedByRole(isAdmin ? "ROLE_ADMIN" : (isDoctor ? "ROLE_DOCTOR" : "ROLE_USER"))
                 .recordedBy(username)
                 .createdAt(now)
@@ -231,7 +233,7 @@ public class ChildProfileService {
             vac.setVaccineName(vaccineName.trim());
         }
         if (doseNumber != null) {
-            vac.setDoseNumber(trimToNull(doseNumber));
+            vac.setDoseNumber(ClinicTextUtils.trimToNull(doseNumber));
         }
         if (scheduledDateProvided) {
             vac.setScheduledDate(scheduledDate);
@@ -245,9 +247,9 @@ public class ChildProfileService {
             vac.setStatus("DONE");
         }
         if (notes != null) {
-            vac.setNotes(trimToNull(notes));
+            vac.setNotes(ClinicTextUtils.trimToNull(notes));
         }
-        vac.setUpdatedAt(LocalDateTime.now(AppoinmentService.CLINIC_ZONE));
+        vac.setUpdatedAt(LocalDateTime.now(ClinicTimeConstants.CLINIC_ZONE));
         return childVaccinationRepository.save(vac);
     }
 
@@ -329,19 +331,11 @@ public class ChildProfileService {
         if (isCreate && dateOfBirth == null) {
             throw new RuntimeException("Ngày sinh của bé không được để trống");
         }
-        if (dateOfBirth != null && dateOfBirth.isAfter(LocalDate.now(AppoinmentService.CLINIC_ZONE))) {
+        if (dateOfBirth != null && dateOfBirth.isAfter(LocalDate.now(ClinicTimeConstants.CLINIC_ZONE))) {
             throw new RuntimeException("Ngày sinh của bé không thể ở tương lai");
         }
         if (weightKg != null && weightKg <= 0) {
             throw new RuntimeException("Cân nặng của bé phải lớn hơn 0");
         }
-    }
-
-    private String trimToNull(String value) {
-        if (value == null) {
-            return null;
-        }
-        String trimmed = value.trim();
-        return trimmed.isEmpty() ? null : trimmed;
     }
 }

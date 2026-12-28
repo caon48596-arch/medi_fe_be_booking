@@ -8,7 +8,6 @@ import {
   Home,
   LayoutDashboard,
   ListChecks,
-  LogIn,
   Search,
   Stethoscope,
   UserCheck,
@@ -25,7 +24,7 @@ export default function MobileBottomNav({
   adminActiveTab,
   onAdminTabChange,
 }) {
-  if (currentView === 'auth') {
+  if (currentView === 'auth' || currentRole === 'ROLE_STAFF') {
     return null;
   }
 
@@ -110,31 +109,28 @@ export default function MobileBottomNav({
       },
       {
         id: 'patient-lookup',
-        label: 'Lịch hẹn',
+        label: 'Lịch khám bệnh',
         icon: Search,
         active: currentView === 'patient-lookup',
         onClick: () => onNavigate?.('patient-lookup'),
       },
-      currentUser
-        ? {
-            id: 'parent-children',
-            label: 'Hồ sơ & Bé',
-            icon: Baby,
-            active: currentView === 'parent-children',
-            onClick: () => onNavigate?.('parent-children'),
-          }
-        : {
-            id: 'auth',
-            label: 'Tài khoản',
-            icon: LogIn,
-            active: currentView === 'auth',
-            onClick: () => onNavigate?.('auth'),
-          },
     ];
+    if (currentUser && currentRole === 'ROLE_USER') {
+      items.push({
+        id: 'parent-children',
+        label: 'Hồ sơ & Bé',
+        icon: Baby,
+        active: currentView === 'parent-children',
+        onClick: () => onNavigate?.('parent-children'),
+      });
+    }
   }
 
   return (
-    <nav className="mobile-bottom-nav" aria-label="Điều hướng chính trên di động">
+    <nav
+      className={`mobile-bottom-nav ${items.length === 3 ? 'mobile-bottom-nav--3' : ''}`}
+      aria-label="Điều hướng chính trên di động"
+    >
       {items.map((item) => {
         const Icon = item.icon;
         return (

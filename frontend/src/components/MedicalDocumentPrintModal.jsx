@@ -1,13 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import { FileText, Printer, Receipt, X } from 'lucide-react';
 import { HOSPITAL_NAME } from './Navbar';
-
-const formatDateVN = (isoDate) => {
-  if (!isoDate) return '--';
-  const parts = String(isoDate).split('-');
-  if (parts.length !== 3) return isoDate;
-  return `${parts[2]}/${parts[1]}/${parts[0]}`;
-};
+import {
+  formatDateVN,
+  formatPatientAge,
+  parsePrescriptionItems,
+} from '../utils/formatters';
 
 const formatVND = (amount) => {
   if (amount === null || amount === undefined || amount === '') return null;
@@ -16,43 +14,37 @@ const formatVND = (amount) => {
   return `${num.toLocaleString('vi-VN')} đ`;
 };
 
-const formatAgeText = (record, appointment) => {
-  const age = record?.patientAge ?? appointment?.patientAge;
-  const months = record?.patientAgeMonths ?? appointment?.patientAgeMonths;
-  if (age === 0 && months != null) return `${months} tháng tuổi`;
-  if (age != null) return `${age} tuổi`;
-  return 'Không ghi nhận';
-};
-
-const parsePrescriptionItems = (itemsJson) => {
-  if (!itemsJson) return [];
-  try {
-    const parsed = typeof itemsJson === 'string' ? JSON.parse(itemsJson) : itemsJson;
-    return Array.isArray(parsed) ? parsed.filter((x) => x && x.drugName) : [];
-  } catch {
-    return [];
-  }
-};
+const formatAgeText = (record, appointment) =>
+  formatPatientAge(
+    record?.patientAge ?? appointment?.patientAge,
+    record?.patientAgeMonths ?? appointment?.patientAgeMonths,
+    'Không ghi nhận'
+  );
 
 const escapeHtml = (value) =>
   String(value ?? '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 
 export default function MedicalDocumentPrintModal({ record, appointment = null, onClose }) {
   const [docType, setDocType] = useState('prescription'); // 'prescription' | 'receipt'
   const [paperSize, setPaperSize] = useState('A5'); // 'A5' | 'A4'
 
   const structuredItems = useMemo(
-    () => parsePrescriptionItems(record?.prescriptionItemsJson),
+    () =>
+      parsePrescriptionItems(record?.prescriptionItemsJson).filter(
+        (x) => x && x.drugName
+      ),
     [record?.prescriptionItemsJson]
   );
 
   if (!record) return null;
 
   const patientName = record.patientName || appointment?.patientName || 'Bệnh nhân';
+  const patientPhone = record.patientPhone || appointment?.phone || '';
   const doctorName = record.doctorName
     ? `BS. ${record.doctorName}`
     : appointment?.doctorUsername
@@ -133,6 +125,7 @@ export default function MedicalDocumentPrintModal({ record, appointment = null, 
         ? `
           <div class="meta-grid">
             <div><strong>Họ tên:</strong> ${escapeHtml(patientName)}</div>
+            <div><strong>Số điện thoại:</strong> ${escapeHtml(patientPhone || '--')}</div>
             <div><strong>Tuổi:</strong> ${escapeHtml(ageText)}</div>
             <div><strong>Cân nặng:</strong> ${weightVal != null ? `${escapeHtml(weightVal)} kg` : 'Chưa ghi nhận'}</div>
             <div><strong>Ngày khám:</strong> ${escapeHtml(formatDateVN(examDate))}</div>
@@ -164,7 +157,7 @@ export default function MedicalDocumentPrintModal({ record, appointment = null, 
           }
           ${
             record.followUpDate
-              ? `<p><strong>Hẹn tái khám:</strong> ${escapeHtml(formatDateVN(record.followUpDate))}${record.followUpNote ? ` — ${escapeHtml(record.followUpNote)}` : ''}</p>`
+              ? `<p><strong>Hẹn tái khám:</strong> ${escapeHtml(formatDateVN(record.followUpDate))}${record.followUpTime ? ` lúc ${escapeHtml(record.followUpTime)}` : ''}${record.followUpNote ? ` — ${escapeHtml(record.followUpNote)}` : ''}</p>`
               : ''
           }
           ${
@@ -220,8 +213,8 @@ export default function MedicalDocumentPrintModal({ record, appointment = null, 
       font-size: ${paperSize === 'A5' ? '12px' : '13.5px'};
       line-height: 1.45;
     }
-    .clinic-head { text-align: center; border-bottom: 2px solid #0284C7; padding-bottom: 8px; margin-bottom: 12px; }
-    .clinic-name { font-size: 16px; font-weight: 800; color: #0369A1; letter-spacing: 0.02em; }
+    .clinic-head { text-align: center; border-bottom: 2px solid #244d54; padding-bottom: 8px; margin-bottom: 12px; }
+    .clinic-name { font-size: 16px; font-weight: 800; color: #244d54; letter-spacing: 0.02em; }
     .clinic-addr { font-size: 11.5px; color: #475569; margin-top: 2px; }
     .doc-title { font-size: 17px; font-weight: 800; margin-top: 6px; }
     .meta-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px 14px; margin-bottom: 12px; }
@@ -232,7 +225,7 @@ export default function MedicalDocumentPrintModal({ record, appointment = null, 
     table { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: ${paperSize === 'A5' ? '11.5px' : '13px'}; }
     th, td { border: 1px solid #CBD5E1; padding: 6px 8px; text-align: left; }
     th { background: #F1F5F9; }
-    .total-row td { background: #F0F9FF; font-size: 14.5px; }
+    .total-row td { background: #edf7f5; font-size: 14.5px; }
     .sign-row { margin-top: 20px; display: flex; justify-content: flex-end; }
     .sign-box { text-align: center; min-width: 190px; }
     .sign-space { height: 48px; }
@@ -328,6 +321,7 @@ export default function MedicalDocumentPrintModal({ record, appointment = null, 
             <div className="doc-preview-body">
               <div className="doc-meta-grid">
                 <div><strong>Bệnh nhân:</strong> {patientName}</div>
+                <div><strong>SĐT:</strong> {patientPhone || '--'}</div>
                 <div><strong>Tuổi:</strong> {ageText}</div>
                 <div><strong>Cân nặng:</strong> {weightVal != null ? `${weightVal} kg` : 'Chưa ghi nhận'}</div>
                 <div><strong>Ngày khám:</strong> {formatDateVN(examDate)}</div>
@@ -417,6 +411,7 @@ export default function MedicalDocumentPrintModal({ record, appointment = null, 
               {record.followUpDate && (
                 <div>
                   <strong>Hẹn tái khám:</strong> {formatDateVN(record.followUpDate)}
+                  {record.followUpTime ? ` lúc ${record.followUpTime}` : ''}
                   {record.followUpNote ? ` — ${record.followUpNote}` : ''}
                 </div>
               )}

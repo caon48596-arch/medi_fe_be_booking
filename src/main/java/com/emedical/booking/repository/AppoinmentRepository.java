@@ -24,9 +24,6 @@ public interface AppoinmentRepository extends JpaRepository<Appoinment, Long> {
 
     List<Appoinment> findByDoctorUsername(String doctorUsername);
 
-    @Query("SELECT a FROM Appoinment a WHERE a.doctor.doctor_id = :doctorId AND a.status = :status")
-    List<Appoinment> findByDoctor_IdAndStatus(@Param("doctorId") Long doctorId, @Param("status") String status);
-
     @Query("SELECT a FROM Appoinment a WHERE a.doctorSlot.DoctorSlot_Id = :slotId")
     List<Appoinment> findByDoctorSlotId(@Param("slotId") Long slotId);
 
@@ -44,6 +41,9 @@ public interface AppoinmentRepository extends JpaRepository<Appoinment, Long> {
 
     @Query("SELECT COUNT(a) FROM Appoinment a WHERE a.doctor.doctor_id = :doctorId AND a.date = :date AND a.status NOT IN ('CANCELLED', 'REJECTED_NO_DOCTOR_AVAILABLE')")
     long countActiveByDoctorAndDate(@Param("doctorId") Long doctorId, @Param("date") LocalDate date);
+
+    @Query("SELECT a FROM Appoinment a WHERE a.phone IS NOT NULL AND a.phone <> '' ORDER BY a.date DESC, a.startTime DESC")
+    List<Appoinment> findAllWithPhoneOrderedDesc();
 
     @Query("SELECT a FROM Appoinment a WHERE a.reminderSent = false AND a.email IS NOT NULL AND a.email <> '' AND a.status IN :statuses AND a.date BETWEEN :startDate AND :endDate")
     List<Appoinment> findAppointmentsForReminder(

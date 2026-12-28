@@ -25,8 +25,6 @@ public interface DoctorSlotRepository extends JpaRepository<DoctorSlot, Long> {
     @Query("SELECT ds FROM DoctorSlot ds WHERE ds.DoctorSlot_Id = :doctorSlotId")
     Optional<DoctorSlot> findByDoctorSlot_Id(@Param("doctorSlotId") Long doctorSlotId);
 
-    boolean existsByUsername(String username);
-
     @Query("SELECT ds FROM DoctorSlot ds WHERE ds.doctor.doctor_id != :doctorId AND ds.doctor.specialty = :specialty AND (ds.date = :date OR ds.workDate = :date) AND ds.book = :isBooked AND ds.active = true")
     List<DoctorSlot> findByDoctor_IdNotAndDoctor_SpecialtyAndDateAndIsBooked(
             @Param("doctorId") Long doctorId,

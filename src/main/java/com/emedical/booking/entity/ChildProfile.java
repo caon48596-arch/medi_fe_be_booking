@@ -5,7 +5,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.Period;
 
-import com.emedical.booking.service.AppoinmentService;
+import com.emedical.booking.util.ClinicTimeConstants;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import jakarta.persistence.Column;
@@ -73,12 +73,12 @@ public class ChildProfile implements Serializable {
 
     @Transient
     public Integer getAgeYears() {
-        return getAgeYearsOn(LocalDate.now(AppoinmentService.CLINIC_ZONE));
+        return getAgeYearsOn(LocalDate.now(ClinicTimeConstants.CLINIC_ZONE));
     }
 
     @Transient
     public Integer getAgeMonths() {
-        return getAgeMonthsOn(LocalDate.now(AppoinmentService.CLINIC_ZONE));
+        return getAgeMonthsOn(LocalDate.now(ClinicTimeConstants.CLINIC_ZONE));
     }
 
     public Integer getAgeYearsOn(LocalDate referenceDate) {
@@ -93,7 +93,7 @@ public class ChildProfile implements Serializable {
         if (dateOfBirth == null) {
             return null;
         }
-        LocalDate ref = referenceDate != null ? referenceDate : LocalDate.now(AppoinmentService.CLINIC_ZONE);
+        LocalDate ref = referenceDate != null ? referenceDate : LocalDate.now(ClinicTimeConstants.CLINIC_ZONE);
         if (dateOfBirth.isAfter(ref)) {
             return 0;
         }
@@ -105,7 +105,7 @@ public class ChildProfile implements Serializable {
         if (years == null || years > 0) {
             return null;
         }
-        LocalDate ref = referenceDate != null ? referenceDate : LocalDate.now(AppoinmentService.CLINIC_ZONE);
+        LocalDate ref = referenceDate != null ? referenceDate : LocalDate.now(ClinicTimeConstants.CLINIC_ZONE);
         if (dateOfBirth.isAfter(ref)) {
             return 0;
         }

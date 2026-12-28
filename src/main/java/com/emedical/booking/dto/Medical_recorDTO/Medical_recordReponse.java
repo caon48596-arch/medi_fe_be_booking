@@ -20,6 +20,7 @@ public class Medical_recordReponse {
     private String prescription;
     private String note;
     private LocalDate followUpDate;
+    private String followUpTime;
     private Double examFee;
     private Double medicineFee;
     private Boolean confirmAllergyOverride;

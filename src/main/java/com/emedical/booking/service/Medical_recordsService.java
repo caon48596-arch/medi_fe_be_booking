@@ -10,6 +10,7 @@ import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
 
 import org.springframework.security.access.AccessDeniedException;
@@ -28,6 +29,8 @@ import com.emedical.booking.repository.DoctorRepository;
 import com.emedical.booking.repository.Medical_recordsRepository;
 import com.emedical.booking.repository.PatientHealthMetricRepository;
 import com.emedical.booking.repository.UserRepository;
+import com.emedical.booking.util.ClinicTextUtils;
+import com.emedical.booking.util.ClinicTimeConstants;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -41,7 +44,7 @@ import lombok.extern.slf4j.Slf4j;
 @Transactional
 public class Medical_recordsService {
 
-    public static final ZoneId CLINIC_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+    public static final ZoneId CLINIC_ZONE = ClinicTimeConstants.CLINIC_ZONE;
 
     public static final String ALLERGY_WARNING_DISCLAIMER =
             "Cảnh báo dị ứng thuốc chỉ mang tính hỗ trợ, KHÔNG thay thế việc bác sĩ kiểm tra lâm sàng và tiền sử dị ứng thực tế của bệnh nhân.";
@@ -68,10 +71,6 @@ public class Medical_recordsService {
     private final ChildProfileRepository childProfileRepository;
     private final PatientHealthMetricRepository patientHealthMetricRepository;
     private final ObjectMapper objectMapper;
-
-    public Medical_records createMedical(Medical_recordReponse medical_recordReponse) {
-        return createMedical(medical_recordReponse, null, true);
-    }
 
     public Medical_records createMedical(
             Medical_recordReponse medical_recordReponse,
@@ -102,7 +101,7 @@ public class Medical_recordsService {
 
         LocalDate examDate = linkedAppointment.getDate() != null
                 ? linkedAppointment.getDate()
-                : LocalDate.now(CLINIC_ZONE);
+                : LocalDate.now(ClinicTimeConstants.CLINIC_ZONE);
         validateFollowUpDate(medical_recordReponse.getFollowUpDate(), examDate);
         validateFees(medical_recordReponse.getExamFee(), medical_recordReponse.getMedicineFee());
 
@@ -179,6 +178,7 @@ public class Medical_recordsService {
                 .note(medical_recordReponse.getNote())
                 .examDate(examDate)
                 .followUpDate(medical_recordReponse.getFollowUpDate())
+                .followUpTime(medical_recordReponse.getFollowUpTime())
                 .examFee(medical_recordReponse.getExamFee())
                 .medicineFee(medical_recordReponse.getMedicineFee())
                 .patientAllergies(resolvedAllergies)
@@ -198,11 +198,14 @@ public class Medical_recordsService {
                 .paraclinicalOrders(medical_recordReponse.getParaclinicalOrders())
                 .prescriptionSource(medical_recordReponse.getPrescriptionSource())
                 .prescriptionItemsJson(medical_recordReponse.getPrescriptionItemsJson())
+                .pharmacyStatus(hasPrescriptionContent(effectivePrescription, medical_recordReponse.getPrescriptionItemsJson())
+                        ? "PENDING_DISPENSE"
+                        : null)
                 .disposition(medical_recordReponse.getDisposition())
                 .followUpNote(medical_recordReponse.getFollowUpNote())
                 .allergyWarningConfirmed(allergyCheck.confirmed())
                 .allergyWarningNote(allergyCheck.note())
-                .created_at(LocalDate.now(CLINIC_ZONE).toString())
+                .created_at(LocalDate.now(ClinicTimeConstants.CLINIC_ZONE).toString())
                 .build();
 
         Medical_records saved = medical_recordsRepository.save(medical_records);
@@ -220,10 +223,6 @@ public class Medical_recordsService {
         }
         log.info("Reading all medical records");
         return medical_recordsRepository.findAll();
-    }
-
-    public List<Medical_records> readMedical_records(Medical_recordReponse medical_recordReponse) {
-        return readMedicalRecords(medical_recordReponse != null ? medical_recordReponse.getMedical_recordId() : null);
     }
 
     public Medical_records getMedicalRecordById(Long id, String username, boolean isAdmin, boolean isDoctor) {
@@ -255,7 +254,7 @@ public class Medical_recordsService {
             examDate = medical_records.getAppoinment().getDate();
         }
         if (examDate == null) {
-            examDate = LocalDate.now(CLINIC_ZONE);
+            examDate = LocalDate.now(ClinicTimeConstants.CLINIC_ZONE);
         }
 
         if (medical_recordReponse.getFollowUpDate() != null) {
@@ -317,17 +316,27 @@ public class Medical_recordsService {
         if (medical_recordReponse.getClinicalNotes() != null) medical_records.setClinicalNotes(medical_recordReponse.getClinicalNotes());
         if (medical_recordReponse.getParaclinicalOrders() != null) medical_records.setParaclinicalOrders(medical_recordReponse.getParaclinicalOrders());
         if (medical_recordReponse.getPrescriptionSource() != null) medical_records.setPrescriptionSource(medical_recordReponse.getPrescriptionSource());
+        if (medical_records.getPharmacyStatus() == null
+                && hasPrescriptionContent(medical_records.getPrescription(), medical_records.getPrescriptionItemsJson())) {
+            medical_records.setPharmacyStatus("PENDING_DISPENSE");
+        }
         if (medical_recordReponse.getDisposition() != null) medical_records.setDisposition(medical_recordReponse.getDisposition());
         if (medical_recordReponse.getFollowUpNote() != null) medical_records.setFollowUpNote(medical_recordReponse.getFollowUpNote());
+        if (medical_recordReponse.getFollowUpTime() != null) medical_records.setFollowUpTime(medical_recordReponse.getFollowUpTime());
+
+        if (medical_recordReponse.getPatient_id() != null
+                && !Objects.equals(medical_recordReponse.getPatient_id(), medical_records.getPatient_id())) {
+            throw new AccessDeniedException("Không được phép thay đổi bệnh nhân của hồ sơ bệnh án");
+        }
+        if (medical_recordReponse.getDoctorId() != null
+                && !Objects.equals(medical_recordReponse.getDoctorId(), medical_records.getDoctor_id())) {
+            throw new AccessDeniedException("Không được phép thay đổi bác sĩ phụ trách của hồ sơ bệnh án");
+        }
 
         if (medical_recordReponse.getDiagnosis() != null) medical_records.setDiagnosis(medical_recordReponse.getDiagnosis());
         if (medical_recordReponse.getNote() != null) medical_records.setNote(medical_recordReponse.getNote());
         if (medical_recordReponse.getTreatment() != null) medical_records.setTreatment(medical_recordReponse.getTreatment());
         if (medical_recordReponse.getReason() != null) medical_records.setReason(medical_recordReponse.getReason());
-        if (medical_recordReponse.getPatient_id() != null) medical_records.setPatient_id(medical_recordReponse.getPatient_id());
-        if (medical_recordReponse.getUsername() != null) medical_records.setPatientName(medical_recordReponse.getUsername());
-        if (medical_recordReponse.getDoctorId() != null) medical_records.setDoctor_id(medical_recordReponse.getDoctorId());
-        if (medical_recordReponse.getDoctorUsername() != null) medical_records.setDoctorName(medical_recordReponse.getDoctorUsername());
 
         Medical_records saved = medical_recordsRepository.save(medical_records);
         User linkedUser = medical_records.getAppoinment() != null ? medical_records.getAppoinment().getUser() : null;
@@ -348,8 +357,9 @@ public class Medical_recordsService {
         return medical_records;
     }
 
-    public Medical_records deleteMedical_records(Medical_recordReponse medical_RecordReponse) {
-        return deleteMedicalRecord(medical_RecordReponse != null ? medical_RecordReponse.getMedical_recordId() : null);
+    private boolean hasPrescriptionContent(String text, String itemsJson) {
+        return (text != null && !text.isBlank())
+                || (itemsJson != null && !itemsJson.isBlank() && !"[]".equals(itemsJson.trim()));
     }
 
     public List<Medical_records> readMedicalRecordsForDoctor(String doctorUsername, Long medicalRecordId) {
@@ -461,30 +471,21 @@ public class Medical_recordsService {
 
         List<Medical_records> rawRecords;
         if (effectiveChildId != null) {
-            Long targetChildId = effectiveChildId;
-            rawRecords = medical_recordsRepository.findAll().stream()
-                    .filter(rec -> rec.getAppoinment() != null
-                            && targetChildId.equals(rec.getAppoinment().getChildProfileId()))
-                    .toList();
+            rawRecords = medical_recordsRepository.findByChildProfileId(effectiveChildId);
         } else if (effectivePatientId != null) {
             rawRecords = medical_recordsRepository.findByPatientOrAppointmentUserId(effectivePatientId);
         } else if (anchorApp != null) {
             final Long anchorAppId = anchorApp.getAppoinments_id();
             String anchorPhone = anchorApp.getPhone() != null ? anchorApp.getPhone().trim() : "";
             String anchorName = anchorApp.getPatientName() != null ? anchorApp.getPatientName().trim() : "";
-            rawRecords = medical_recordsRepository.findAll().stream()
-                    .filter(rec -> {
-                        if (rec.getAppoinment() != null && anchorAppId.equals(rec.getAppoinment().getAppoinments_id())) {
-                            return true;
-                        }
-                        if (!anchorPhone.isEmpty() && rec.getAppoinment() != null
-                                && anchorPhone.equals(rec.getAppoinment().getPhone())
-                                && anchorName.equalsIgnoreCase(String.valueOf(rec.getPatientName()).trim())) {
-                            return true;
-                        }
-                        return false;
-                    })
-                    .toList();
+            if (anchorPhone.isEmpty()) {
+                rawRecords = medical_recordsRepository.findByAppointmentId(anchorAppId)
+                        .map(Collections::singletonList)
+                        .orElse(Collections.emptyList());
+            } else {
+                rawRecords = medical_recordsRepository.findByAppointmentIdOrGuestPhoneAndName(
+                        anchorAppId, anchorPhone, anchorName);
+            }
         } else {
             rawRecords = List.of();
         }
@@ -544,7 +545,7 @@ public class Medical_recordsService {
             if (clean.length() < 2 || NON_ALLERGY_TOKENS.contains(clean)) {
                 continue;
             }
-            if (containsWholePhrase(normPrescription, clean)) {
+            if (ClinicTextUtils.containsWholePhrase(normPrescription, clean)) {
                 matched.add(clean);
             }
         }
@@ -674,23 +675,6 @@ public class Medical_recordsService {
         return normalized.toLowerCase(Locale.ROOT).replaceAll("\\s+", " ").trim();
     }
 
-    private boolean containsWholePhrase(String text, String phrase) {
-        if (text == null || text.isEmpty() || phrase == null || phrase.isEmpty()) {
-            return false;
-        }
-        int idx = 0;
-        while ((idx = text.indexOf(phrase, idx)) >= 0) {
-            boolean startOk = idx == 0 || !Character.isLetterOrDigit(text.charAt(idx - 1));
-            int endIdx = idx + phrase.length();
-            boolean endOk = endIdx == text.length() || !Character.isLetterOrDigit(text.charAt(endIdx));
-            if (startOk && endOk) {
-                return true;
-            }
-            idx += 1;
-        }
-        return false;
-    }
-
     private LocalDate resolveRecordExamDate(Medical_records rec) {
         if (rec == null) return null;
         if (rec.getExamDate() != null) return rec.getExamDate();
@@ -711,44 +695,58 @@ public class Medical_recordsService {
         return upper;
     }
 
-    private String resolveEffectivePrescriptionText(String plainPrescription, String itemsJson) {
-        if (plainPrescription != null && !plainPrescription.isBlank()) {
-            return plainPrescription;
-        }
+    private JsonNode parsePrescriptionItemsArray(String itemsJson) {
         if (itemsJson == null || itemsJson.isBlank()) {
-            return plainPrescription != null ? plainPrescription : "";
+            return null;
         }
         try {
             JsonNode arr = objectMapper.readTree(itemsJson);
-            if (!arr.isArray() || arr.isEmpty()) {
-                return "";
+            if (!arr.isArray()) {
+                throw new IllegalArgumentException(
+                        "Dữ liệu đơn thuốc (prescriptionItemsJson) không đúng định dạng mảng JSON hợp lệ");
             }
-            List<String> lines = new ArrayList<>();
-            for (JsonNode item : arr) {
-                String drug = item.path("drugName").asText("").trim();
-                if (drug.isEmpty()) {
-                    continue;
-                }
-                String unit = item.path("unit").asText("").trim();
-                String totalQty = item.path("totalQty").asText("").trim();
-                String usage = item.path("usage").asText("").trim();
-                StringBuilder sb = new StringBuilder(drug);
-                if (!totalQty.isEmpty()) {
-                    sb.append(" (SL: ").append(totalQty);
-                    if (!unit.isEmpty()) {
-                        sb.append(' ').append(unit);
-                    }
-                    sb.append(')');
-                }
-                if (!usage.isEmpty()) {
-                    sb.append(" - ").append(usage);
-                }
-                lines.add(sb.toString());
-            }
-            return String.join("\n", lines);
+            return arr;
+        } catch (IllegalArgumentException ex) {
+            log.warn("Dữ liệu đơn thuốc prescriptionItemsJson không hợp lệ: {}", ex.getMessage());
+            throw ex;
         } catch (Exception ex) {
+            log.warn("Lỗi phân tích JSON đơn thuốc prescriptionItemsJson: {}", ex.getMessage());
+            throw new IllegalArgumentException(
+                    "Dữ liệu đơn thuốc (prescriptionItemsJson) không đúng định dạng JSON hợp lệ", ex);
+        }
+    }
+
+    private String resolveEffectivePrescriptionText(String plainPrescription, String itemsJson) {
+        JsonNode arr = parsePrescriptionItemsArray(itemsJson);
+        if (plainPrescription != null && !plainPrescription.isBlank()) {
+            return plainPrescription;
+        }
+        if (arr == null || arr.isEmpty()) {
             return plainPrescription != null ? plainPrescription : "";
         }
+        List<String> lines = new ArrayList<>();
+        for (JsonNode item : arr) {
+            String drug = item.path("drugName").asText("").trim();
+            if (drug.isEmpty()) {
+                continue;
+            }
+            String unit = item.path("unit").asText("").trim();
+            String totalQty = item.path("totalQty").asText("").trim();
+            String usage = item.path("usage").asText("").trim();
+            StringBuilder sb = new StringBuilder(drug);
+            if (!totalQty.isEmpty()) {
+                sb.append(" (SL: ").append(totalQty);
+                if (!unit.isEmpty()) {
+                    sb.append(' ').append(unit);
+                }
+                sb.append(')');
+            }
+            if (!usage.isEmpty()) {
+                sb.append(" - ").append(usage);
+            }
+            lines.add(sb.toString());
+        }
+        return String.join("\n", lines);
     }
 
     private String combinePrescriptionAndStructuredNames(String plainPrescription, String itemsJson) {
@@ -756,20 +754,14 @@ public class Medical_recordsService {
         if (plainPrescription != null && !plainPrescription.isBlank()) {
             sb.append(plainPrescription);
         }
-        if (itemsJson != null && !itemsJson.isBlank()) {
-            try {
-                JsonNode arr = objectMapper.readTree(itemsJson);
-                if (arr.isArray()) {
-                    for (JsonNode item : arr) {
-                        String drug = item.path("drugName").asText("").trim();
-                        if (!drug.isEmpty()) {
-                            if (sb.length() > 0) sb.append('\n');
-                            sb.append(drug);
-                        }
-                    }
+        JsonNode arr = parsePrescriptionItemsArray(itemsJson);
+        if (arr != null) {
+            for (JsonNode item : arr) {
+                String drug = item.path("drugName").asText("").trim();
+                if (!drug.isEmpty()) {
+                    if (sb.length() > 0) sb.append('\n');
+                    sb.append(drug);
                 }
-            } catch (Exception ignored) {
-                // Fallback to plain prescription if malformed JSON
             }
         }
         return sb.toString();
@@ -791,7 +783,7 @@ public class Medical_recordsService {
         if (sugar != null && (sugar <= 0 || sugar > 1000)) {
             return;
         }
-        LocalDateTime now = LocalDateTime.now(CLINIC_ZONE);
+        LocalDateTime now = LocalDateTime.now(ClinicTimeConstants.CLINIC_ZONE);
         PatientHealthMetric metric = PatientHealthMetric.builder()
                 .patient(patient)
                 .measuredAt(now)

@@ -1,13 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Plus, Syringe, Trash2, X } from 'lucide-react';
 import { childApi } from '../services/api';
-
-const formatDateVN = (isoDate) => {
-  if (!isoDate) return '--';
-  const parts = String(isoDate).split('-');
-  if (parts.length !== 3) return isoDate;
-  return `${parts[2]}/${parts[1]}/${parts[0]}`;
-};
+import { formatDateVN, getTodayVN } from '../utils/formatters';
 
 export default function ChildVaccinationModal({ childId, childName, onClose, showToast }) {
   const [items, setItems] = useState([]);
@@ -22,23 +16,30 @@ export default function ChildVaccinationModal({ childId, childName, onClose, sho
     notes: '',
   });
 
-  useEffect(() => {
-    if (childId) {
-      loadVaccinations();
-    }
-  }, [childId]);
-
-  const loadVaccinations = async () => {
+  const loadVaccinations = async (isCancelled = () => false) => {
     setLoading(true);
     try {
       const res = await childApi.listVaccinations(childId);
+      if (isCancelled()) return;
       setItems(Array.isArray(res.data) ? res.data : []);
     } catch (err) {
+      if (isCancelled()) return;
       showToast?.(err.message || 'Không tải được lịch tiêm chủng của bé.', 'error');
     } finally {
-      setLoading(false);
+      if (!isCancelled()) {
+        setLoading(false);
+      }
     }
   };
+
+  useEffect(() => {
+    if (!childId) return undefined;
+    let cancelled = false;
+    loadVaccinations(() => cancelled);
+    return () => {
+      cancelled = true;
+    };
+  }, [childId]);
 
   const handleAdd = async (e) => {
     e.preventDefault();
@@ -75,7 +76,7 @@ export default function ChildVaccinationModal({ childId, childName, onClose, sho
 
   const handleToggleDone = async (item) => {
     const nextStatus = item.status === 'DONE' ? 'PLANNED' : 'DONE';
-    const todayIso = new Date().toISOString().slice(0, 10);
+    const todayIso = getTodayVN();
     try {
       await childApi.updateVaccination(childId, item.id, {
         status: nextStatus,
@@ -107,7 +108,7 @@ export default function ChildVaccinationModal({ childId, childName, onClose, sho
       <div className="modal-card" style={{ maxWidth: '680px' }}>
         <div className="modal-header">
           <h3 className="modal-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Syringe size={18} color="#0284C7" />
+            <Syringe size={18} color="#244d54" />
             <span>Lịch tiêm chủng • {childName || `Bé #${childId}`}</span>
           </h3>
           <button type="button" className="modal-close" onClick={onClose} aria-label="Đóng">

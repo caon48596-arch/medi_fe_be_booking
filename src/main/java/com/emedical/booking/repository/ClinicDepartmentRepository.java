@@ -13,7 +13,5 @@ public interface ClinicDepartmentRepository extends JpaRepository<ClinicDepartme
 
     List<ClinicDepartment> findAllByOrderByIdAsc();
 
-    Optional<ClinicDepartment> findByCodeIgnoreCase(String code);
-
     Optional<ClinicDepartment> findByNameIgnoreCase(String name);
 }

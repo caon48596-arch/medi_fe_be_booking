@@ -4,10 +4,13 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.env.Environment;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
@@ -17,12 +20,10 @@ import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 
 import jakarta.servlet.http.HttpServletRequest;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class OtpService {
 
     public static final String USER_SCOPE = "USER";
@@ -35,10 +36,30 @@ public class OtpService {
 
     private static final String REDIS_KEY_PREFIX = "emedical:otp:";
     private static final String REDIS_RATE_LIMIT_PREFIX = "emedical:otp:rate:";
+    private static final String DOCTOR_ACTION_OTP_PREFIX = "doctor:otp:";
+    private static final String DOCTOR_ACTION_COOLDOWN_PREFIX = "doctor:otp:cooldown:";
+    public static final long DOCTOR_ACTION_COOLDOWN_SECONDS = 60L;
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final OtpNotificationSender otpNotificationSender;
     private final ObjectProvider<StringRedisTemplate> redisTemplateProvider;
+    private final Environment environment;
+
+    @Autowired
+    public OtpService(
+            OtpNotificationSender otpNotificationSender,
+            ObjectProvider<StringRedisTemplate> redisTemplateProvider,
+            Environment environment) {
+        this.otpNotificationSender = otpNotificationSender;
+        this.redisTemplateProvider = redisTemplateProvider;
+        this.environment = environment;
+    }
+
+    public OtpService(
+            OtpNotificationSender otpNotificationSender,
+            ObjectProvider<StringRedisTemplate> redisTemplateProvider) {
+        this(otpNotificationSender, redisTemplateProvider, null);
+    }
 
     private final Cache<String, OtpData> otpFallbackCache = Caffeine.newBuilder()
             .expireAfterWrite(Duration.ofSeconds(OTP_TTL_SECONDS))
@@ -53,6 +74,16 @@ public class OtpService {
     private final Cache<String, AtomicInteger> rateLimitFallbackCache = Caffeine.newBuilder()
             .expireAfterWrite(Duration.ofSeconds(RATE_LIMIT_WINDOW_SECONDS))
             .maximumSize(20_000)
+            .build();
+
+    private final Cache<String, String> doctorActionOtpFallbackCache = Caffeine.newBuilder()
+            .expireAfterWrite(Duration.ofSeconds(OTP_TTL_SECONDS))
+            .maximumSize(10_000)
+            .build();
+
+    private final Cache<String, Long> doctorActionCooldownFallbackCache = Caffeine.newBuilder()
+            .expireAfterWrite(Duration.ofSeconds(DOCTOR_ACTION_COOLDOWN_SECONDS))
+            .maximumSize(10_000)
             .build();
 
     public int issueLoginOtp(String scope, String username, String email, String roleDisplayName) {
@@ -83,9 +114,19 @@ public class OtpService {
         }
         log.info("Đã sinh mã OTP đăng nhập cho {} {} ({}, emailSent={})", roleDisplayName, username, email, deliveredByEmail);
         if (!deliveredByEmail) {
-            log.warn("[OTP FALLBACK] {} {} ({}) - Mã OTP đăng nhập: {}", roleDisplayName, username, email, otp);
+            if (isDevOrLocalProfile()) {
+                log.warn("[OTP FALLBACK] {} {} ({}) - Mã OTP đăng nhập: {}", roleDisplayName, username, email, otp);
+            } else {
+                log.warn("[OTP FALLBACK] {} {} ({}) - Email OTP chưa gửi qua SMTP (ẩn mã OTP trên môi trường non-dev)",
+                        roleDisplayName, username, email);
+            }
         }
         return otp;
+    }
+
+    private boolean isDevOrLocalProfile() {
+        return environment != null && Arrays.stream(environment.getActiveProfiles())
+                .anyMatch(p -> "dev".equalsIgnoreCase(p) || "local".equalsIgnoreCase(p));
     }
 
     public boolean isOtpEmailDelivered(String scope, String identifier) {
@@ -187,6 +228,76 @@ public class OtpService {
                 }
             }
         }
+    }
+
+    public boolean issueDoctorActionOtp(
+            String purpose,
+            String email,
+            String subjectTitle,
+            String actionDescription) {
+        if (email == null || email.isBlank() || !email.contains("@")) {
+            throw new IllegalArgumentException("Vui lòng nhập địa chỉ email hợp lệ.");
+        }
+        String normPurpose = purpose.trim().toLowerCase(Locale.ROOT);
+        String normEmail = email.trim().toLowerCase(Locale.ROOT);
+        String otpKey = DOCTOR_ACTION_OTP_PREFIX + normPurpose + ":" + normEmail;
+        String cooldownKey = DOCTOR_ACTION_COOLDOWN_PREFIX + normPurpose + ":" + normEmail;
+
+        long remainingCooldown = getRemainingDoctorCooldownSeconds(cooldownKey);
+        if (remainingCooldown > 0) {
+            throw new IllegalStateException("Vui lòng chờ " + remainingCooldown + " giây trước khi gửi lại mã OTP.");
+        }
+
+        int otp = 100000 + SECURE_RANDOM.nextInt(900000);
+        String otpStr = String.valueOf(otp);
+        saveDoctorActionValue(otpKey, otpStr, OTP_TTL_SECONDS);
+        saveDoctorActionCooldown(cooldownKey, DOCTOR_ACTION_COOLDOWN_SECONDS);
+
+        boolean delivered;
+        try {
+            delivered = otpNotificationSender.sendDoctorActionOtpWithStatus(
+                    normEmail, otp, subjectTitle, actionDescription);
+        } catch (RuntimeException ex) {
+            deleteDoctorActionKey(otpKey);
+            deleteDoctorActionKey(cooldownKey);
+            throw ex;
+        }
+        log.info("Đã sinh OTP {} cho bác sĩ ({}, emailSent={})", normPurpose, normEmail, delivered);
+        return delivered;
+    }
+
+    public void verifyAndConsumeDoctorActionOtp(String purpose, String email, String otpCode) {
+        if (email == null || email.isBlank()) {
+            throw new IllegalArgumentException("Email không được để trống.");
+        }
+        String cleanOtp = otpCode == null ? "" : otpCode.trim();
+        if (!cleanOtp.matches("^\\d{6}$")) {
+            throw new IllegalArgumentException("Mã OTP phải gồm đúng 6 chữ số.");
+        }
+        String normPurpose = purpose.trim().toLowerCase(Locale.ROOT);
+        String normEmail = email.trim().toLowerCase(Locale.ROOT);
+        String otpKey = DOCTOR_ACTION_OTP_PREFIX + normPurpose + ":" + normEmail;
+
+        String expected = loadDoctorActionValue(otpKey);
+        if (expected == null || expected.isBlank()) {
+            throw new IllegalArgumentException("Mã OTP đã hết hạn hoặc chưa được yêu cầu. Vui lòng gửi lại mã mới.");
+        }
+        boolean matched = MessageDigest.isEqual(
+                expected.trim().getBytes(StandardCharsets.UTF_8),
+                cleanOtp.getBytes(StandardCharsets.UTF_8));
+        if (!matched) {
+            throw new IllegalArgumentException("Mã OTP không chính xác. Vui lòng kiểm tra lại email.");
+        }
+        deleteDoctorActionKey(otpKey);
+    }
+
+    public String getDoctorActionOtpForTest(String purpose, String email) {
+        if (email == null || email.isBlank()) {
+            return null;
+        }
+        String otpKey = DOCTOR_ACTION_OTP_PREFIX + purpose.trim().toLowerCase(Locale.ROOT)
+                + ":" + email.trim().toLowerCase(Locale.ROOT);
+        return loadDoctorActionValue(otpKey);
     }
 
     public void clearRateLimits() {
@@ -297,6 +408,83 @@ public class OtpService {
             }
         }
         return otpFallbackCache.getIfPresent(key);
+    }
+
+    private void saveDoctorActionValue(String key, String value, long ttlSeconds) {
+        StringRedisTemplate redis = redisTemplateProvider.getIfAvailable();
+        if (redis != null) {
+            try {
+                redis.opsForValue().set(key, value, Duration.ofSeconds(ttlSeconds));
+                doctorActionOtpFallbackCache.invalidate(key);
+                return;
+            } catch (Exception e) {
+                log.debug("Redis không khả dụng khi lưu doctor OTP ({}), fallback Caffeine: {}", key, e.getMessage());
+            }
+        }
+        doctorActionOtpFallbackCache.put(key, value);
+    }
+
+    private String loadDoctorActionValue(String key) {
+        StringRedisTemplate redis = redisTemplateProvider.getIfAvailable();
+        if (redis != null) {
+            try {
+                String value = redis.opsForValue().get(key);
+                if (value != null) {
+                    return value;
+                }
+            } catch (Exception e) {
+                log.debug("Redis không khả dụng khi đọc doctor OTP ({}), fallback Caffeine: {}", key, e.getMessage());
+            }
+        }
+        return doctorActionOtpFallbackCache.getIfPresent(key);
+    }
+
+    private void saveDoctorActionCooldown(String cooldownKey, long ttlSeconds) {
+        StringRedisTemplate redis = redisTemplateProvider.getIfAvailable();
+        if (redis != null) {
+            try {
+                redis.opsForValue().set(cooldownKey, "1", Duration.ofSeconds(ttlSeconds));
+                doctorActionCooldownFallbackCache.invalidate(cooldownKey);
+                return;
+            } catch (Exception e) {
+                log.debug("Redis không khả dụng khi lưu cooldown ({}), fallback Caffeine: {}", cooldownKey, e.getMessage());
+            }
+        }
+        doctorActionCooldownFallbackCache.put(cooldownKey, System.currentTimeMillis() + ttlSeconds * 1000L);
+    }
+
+    private long getRemainingDoctorCooldownSeconds(String cooldownKey) {
+        StringRedisTemplate redis = redisTemplateProvider.getIfAvailable();
+        if (redis != null) {
+            try {
+                Long ttl = redis.getExpire(cooldownKey);
+                if (ttl != null && ttl > 0) {
+                    return ttl;
+                }
+                return 0L;
+            } catch (Exception e) {
+                log.debug("Redis không khả dụng khi đọc cooldown ({}), fallback Caffeine: {}", cooldownKey, e.getMessage());
+            }
+        }
+        Long expiresAt = doctorActionCooldownFallbackCache.getIfPresent(cooldownKey);
+        if (expiresAt == null) {
+            return 0L;
+        }
+        long diffMs = expiresAt - System.currentTimeMillis();
+        return diffMs > 0 ? (long) Math.ceil(diffMs / 1000.0) : 0L;
+    }
+
+    private void deleteDoctorActionKey(String key) {
+        StringRedisTemplate redis = redisTemplateProvider.getIfAvailable();
+        if (redis != null) {
+            try {
+                redis.delete(key);
+            } catch (Exception e) {
+                log.debug("Redis không khả dụng khi xóa key ({}): {}", key, e.getMessage());
+            }
+        }
+        doctorActionOtpFallbackCache.invalidate(key);
+        doctorActionCooldownFallbackCache.invalidate(key);
     }
 
     public static String extractClientIp(HttpServletRequest request) {

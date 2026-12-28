@@ -11,6 +11,7 @@ import org.springframework.stereotype.Component;
 import com.emedical.booking.entity.Appoinment;
 import com.emedical.booking.entity.AppointmentStatus;
 import com.emedical.booking.repository.AppoinmentRepository;
+import com.emedical.booking.util.ClinicTimeConstants;
 
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
@@ -32,7 +33,7 @@ public class AppointmentReminderScheduler {
     @Scheduled(fixedRate = 30 * 60 * 1000)
     @Transactional
     public void sendUpcomingAppointmentReminders() {
-        ZonedDateTime now = ZonedDateTime.now(AppoinmentService.CLINIC_ZONE);
+        ZonedDateTime now = ZonedDateTime.now(ClinicTimeConstants.CLINIC_ZONE);
         ZonedDateTime cutoff = now.plusHours(24);
 
         List<Appoinment> candidates = appoinmentRepository.findAppointmentsForReminder(

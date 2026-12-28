@@ -7,6 +7,7 @@ import java.time.ZoneId;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
@@ -26,6 +27,10 @@ import com.emedical.booking.repository.AppoinmentRepository;
 import com.emedical.booking.repository.ChildProfileRepository;
 import com.emedical.booking.repository.DoctorRepository;
 import com.emedical.booking.repository.UserRepository;
+import com.emedical.booking.security.SecurityHelper;
+import com.emedical.booking.util.ClinicSpecialty;
+import com.emedical.booking.util.ClinicTextUtils;
+import com.emedical.booking.util.ClinicTimeConstants;
 
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
@@ -37,31 +42,41 @@ import lombok.extern.slf4j.Slf4j;
 @RequiredArgsConstructor
 public class AppoinmentService {
 
-    public static final ZoneId CLINIC_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+    public static final ZoneId CLINIC_ZONE = ClinicTimeConstants.CLINIC_ZONE;
 
-    private static final Map<AppointmentStatus, Set<AppointmentStatus>> ALLOWED_TRANSITIONS = Map.of(
-            AppointmentStatus.PENDING, EnumSet.of(
+    private static final Map<AppointmentStatus, Set<AppointmentStatus>> ALLOWED_TRANSITIONS = Map.ofEntries(
+            Map.entry(AppointmentStatus.PENDING, EnumSet.of(
                     AppointmentStatus.CONFIRMED,
                     AppointmentStatus.IN_PROGRESS,
+                    AppointmentStatus.NO_SHOW_PENDING_CALL,
                     AppointmentStatus.CANCELLED,
                     AppointmentStatus.REJECTED_NO_DOCTOR_AVAILABLE,
-                    AppointmentStatus.REASSIGNED_PENDING),
-            AppointmentStatus.REASSIGNED_PENDING, EnumSet.of(
+                    AppointmentStatus.REASSIGNED_PENDING)),
+            Map.entry(AppointmentStatus.REASSIGNED_PENDING, EnumSet.of(
                     AppointmentStatus.CONFIRMED,
                     AppointmentStatus.IN_PROGRESS,
+                    AppointmentStatus.NO_SHOW_PENDING_CALL,
                     AppointmentStatus.CANCELLED,
                     AppointmentStatus.REJECTED_NO_DOCTOR_AVAILABLE,
-                    AppointmentStatus.REASSIGNED_PENDING),
-            AppointmentStatus.CONFIRMED, EnumSet.of(
+                    AppointmentStatus.REASSIGNED_PENDING)),
+            Map.entry(AppointmentStatus.CONFIRMED, EnumSet.of(
                     AppointmentStatus.IN_PROGRESS,
                     AppointmentStatus.COMPLETED,
-                    AppointmentStatus.CANCELLED),
-            AppointmentStatus.IN_PROGRESS, EnumSet.of(
+                    AppointmentStatus.NO_SHOW_PENDING_CALL,
+                    AppointmentStatus.CANCELLED)),
+            Map.entry(AppointmentStatus.IN_PROGRESS, EnumSet.of(
                     AppointmentStatus.COMPLETED,
-                    AppointmentStatus.CANCELLED),
-            AppointmentStatus.COMPLETED, EnumSet.noneOf(AppointmentStatus.class),
-            AppointmentStatus.CANCELLED, EnumSet.noneOf(AppointmentStatus.class),
-            AppointmentStatus.REJECTED_NO_DOCTOR_AVAILABLE, EnumSet.noneOf(AppointmentStatus.class));
+                    AppointmentStatus.NO_SHOW_PENDING_CALL,
+                    AppointmentStatus.CANCELLED)),
+            Map.entry(AppointmentStatus.NO_SHOW_PENDING_CALL, EnumSet.of(
+                    AppointmentStatus.CONFIRMED,
+                    AppointmentStatus.PENDING,
+                    AppointmentStatus.NO_SHOW_CANCELLED,
+                    AppointmentStatus.CANCELLED)),
+            Map.entry(AppointmentStatus.NO_SHOW_CANCELLED, EnumSet.noneOf(AppointmentStatus.class)),
+            Map.entry(AppointmentStatus.COMPLETED, EnumSet.noneOf(AppointmentStatus.class)),
+            Map.entry(AppointmentStatus.CANCELLED, EnumSet.noneOf(AppointmentStatus.class)),
+            Map.entry(AppointmentStatus.REJECTED_NO_DOCTOR_AVAILABLE, EnumSet.noneOf(AppointmentStatus.class)));
 
     private final AppoinmentRepository appoinmentRepository;
     private final UserRepository userRepository;
@@ -226,6 +241,8 @@ public class AppoinmentService {
                     .collect(java.util.stream.Collectors.joining(", "));
         }
 
+        Integer nextQueueOrder = computeNextQueueOrder(doctor != null ? doctor.getDoctor_id() : null, date);
+
         Appoinment appoinment = Appoinment.builder()
                 .user(user)
                 .childProfile(childProfile)
@@ -247,6 +264,7 @@ public class AppoinmentService {
                 .startTime(startTime)
                 .reason(resolvedReason)
                 .status(AppointmentStatus.PENDING.name())
+                .queueOrder(nextQueueOrder)
                 .active(true)
                 .build();
 
@@ -263,7 +281,7 @@ public class AppoinmentService {
         if (bookingRequest.getPatientName() == null || bookingRequest.getPatientName().isBlank()) {
             throw new RuntimeException("Vui lòng nhập họ và tên bệnh nhân");
         }
-        String normalizedPhone = normalizePhone(bookingRequest.getPhone());
+        String normalizedPhone = ClinicTextUtils.normalizePhoneDigits(bookingRequest.getPhone());
         if (normalizedPhone == null || normalizedPhone.length() < 8) {
             throw new RuntimeException("Vui lòng nhập số điện thoại hợp lệ (tối thiểu 8 chữ số)");
         }
@@ -288,17 +306,30 @@ public class AppoinmentService {
         if (appointmentId == null) {
             throw new RuntimeException("Vui lòng nhập mã lịch hẹn");
         }
-        String normalizedPhone = normalizePhone(phone);
+        String normalizedPhone = ClinicTextUtils.normalizePhoneDigits(phone);
         if (normalizedPhone == null || normalizedPhone.isBlank()) {
             throw new RuntimeException("Vui lòng nhập số điện thoại");
         }
         Appoinment appointment = appoinmentRepository.findById(appointmentId)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy lịch hẹn khớp với số điện thoại và mã lịch hẹn"));
-        String storedPhone = normalizePhone(appointment.getPhone());
+        String storedPhone = ClinicTextUtils.normalizePhoneDigits(appointment.getPhone());
         if (storedPhone == null || !storedPhone.equals(normalizedPhone)) {
             throw new RuntimeException("Không tìm thấy lịch hẹn khớp với số điện thoại và mã lịch hẹn");
         }
         return appointment;
+    }
+
+    public List<Appoinment> lookupGuestAppointmentsByPhone(String phone) {
+        String normalizedPhone = ClinicTextUtils.normalizePhoneDigits(phone);
+        if (normalizedPhone == null || normalizedPhone.length() < 8) {
+            throw new RuntimeException("Vui lòng nhập số điện thoại hợp lệ (tối thiểu 8 chữ số)");
+        }
+        return appoinmentRepository.findAllWithPhoneOrderedDesc().stream()
+                .filter(app -> {
+                    String stored = ClinicTextUtils.normalizePhoneDigits(app.getPhone());
+                    return stored != null && stored.equals(normalizedPhone);
+                })
+                .toList();
     }
 
     public Appoinment cancelGuestAppointment(Long appointmentId, String phone) {
@@ -358,14 +389,6 @@ public class AppoinmentService {
         return saved;
     }
 
-    private String normalizePhone(String rawPhone) {
-        if (rawPhone == null || rawPhone.isBlank()) {
-            return null;
-        }
-        String digits = rawPhone.replaceAll("[^0-9]", "");
-        return digits.isEmpty() ? null : digits;
-    }
-
     public List<Appoinment> readAppointments(Long patientId) {
         if (patientId == null) {
             log.info("Reading all appointments");
@@ -375,10 +398,6 @@ public class AppoinmentService {
         return userRepository.findById(patientId)
                 .map(u -> appoinmentRepository.findByUser_Id(u.getUser_id()))
                 .orElseGet(() -> appoinmentRepository.findByUser_Id(patientId));
-    }
-
-    public List<Appoinment> readAppoinments(AppoinmentRequestDTO appoinmentRequestDTO) {
-        return readAppointments(appoinmentRequestDTO != null ? appoinmentRequestDTO.getPatienId() : null);
     }
 
     public List<Appoinment> getAppointmentsForUser(String username, Long userId) {
@@ -408,12 +427,130 @@ public class AppoinmentService {
         if (doctorId == null) {
             return appoinmentRepository.findAll();
         }
-        List<Appoinment> list = appoinmentRepository.findByDoctorId(doctorId);
+        List<Appoinment> list = new java.util.ArrayList<>(appoinmentRepository.findByDoctorId(doctorId));
         if (list.isEmpty()) {
             doctorRepository.findById(doctorId)
                     .ifPresent(d -> list.addAll(appoinmentRepository.findByDoctorUsername(d.getUsername())));
         }
+        list.sort(java.util.Comparator
+                .comparing(Appoinment::getDate, java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder()))
+                .thenComparing(Appoinment::getQueueOrder, java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder()))
+                .thenComparing(Appoinment::getStartTime, java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder()))
+                .thenComparing(Appoinment::getAppoinments_id, java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())));
         return list;
+    }
+
+    public Appoinment markNoShowPendingCall(Long doctorId, Long appointmentId) {
+        if (doctorId != null && !doctorRepository.existsById(doctorId)) {
+            throw new RuntimeException("Không tìm thấy thông tin bác sĩ ID: " + doctorId);
+        }
+        Appoinment appointment = appoinmentRepository.findById(appointmentId)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy lịch hẹn ID: " + appointmentId));
+        if (doctorId != null && (appointment.getDoctor() == null
+                || !doctorId.equals(appointment.getDoctor().getDoctor_id()))) {
+            throw new AccessDeniedException("Lịch hẹn này không thuộc bác sĩ hiện tại");
+        }
+        AppointmentStatus currentStatus = parseStatus(appointment.getStatus());
+        validateStatusTransition(currentStatus, AppointmentStatus.NO_SHOW_PENDING_CALL);
+        appointment.setStatus(AppointmentStatus.NO_SHOW_PENDING_CALL.name());
+        appointment.setNoShowNote("Bác sĩ báo vắng mặt, chờ CSKH liên hệ lại");
+        return appoinmentRepository.save(appointment);
+    }
+
+    public List<Appoinment> getNoShowAppointments() {
+        return appoinmentRepository.findAll().stream()
+                .filter(a -> AppointmentStatus.NO_SHOW_PENDING_CALL.name().equalsIgnoreCase(a.getStatus())
+                        || AppointmentStatus.NO_SHOW_CANCELLED.name().equalsIgnoreCase(a.getStatus()))
+                .sorted(java.util.Comparator
+                        .comparing((Appoinment a) -> AppointmentStatus.NO_SHOW_PENDING_CALL.name().equalsIgnoreCase(a.getStatus()) ? 0 : 1)
+                        .thenComparing(Appoinment::getDate, java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder()))
+                        .thenComparing(Appoinment::getAppoinments_id, java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder())))
+                .toList();
+    }
+
+    /**
+     * Thuật toán hàng đợi FIFO lùi 10 số:
+     * Tìm vị trí lượt đang khám (IN_PROGRESS) hoặc đầu hàng đợi hiện tại,
+     * chèn bệnh nhân vừa liên hệ được vào vị trí cách 10 lượt (nếu ít hơn 10 người thì đưa xuống cuối).
+     */
+    public Appoinment requeueNoShowAfter10(Long appointmentId, String staffNote) {
+        Appoinment target = appoinmentRepository.findById(appointmentId)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy lịch hẹn ID: " + appointmentId));
+        AppointmentStatus currentStatus = parseStatus(target.getStatus());
+        if (currentStatus != AppointmentStatus.NO_SHOW_PENDING_CALL) {
+            throw new RuntimeException("Chỉ có thể xếp lại hàng đợi cho lịch hẹn đang chờ CSKH gọi lại.");
+        }
+
+        Long doctorId = target.getDoctor() != null ? target.getDoctor().getDoctor_id() : target.getDoctor_id();
+        LocalDate targetDate = target.getDate();
+
+        List<Appoinment> sameDayActive = new java.util.ArrayList<>(
+                (doctorId != null ? appoinmentRepository.findByDoctorId(doctorId) : List.<Appoinment>of()).stream()
+                        .filter(a -> Objects.equals(a.getDate(), targetDate))
+                        .filter(a -> !Objects.equals(a.getAppoinments_id(), target.getAppoinments_id()))
+                        .filter(a -> {
+                            String st = a.getStatus();
+                            return AppointmentStatus.IN_PROGRESS.name().equalsIgnoreCase(st)
+                                    || AppointmentStatus.CONFIRMED.name().equalsIgnoreCase(st)
+                                    || AppointmentStatus.PENDING.name().equalsIgnoreCase(st)
+                                    || AppointmentStatus.REASSIGNED_PENDING.name().equalsIgnoreCase(st);
+                        })
+                        .sorted(java.util.Comparator
+                                .comparing(Appoinment::getQueueOrder, java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder()))
+                                .thenComparing(Appoinment::getStartTime, java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder()))
+                                .thenComparing(Appoinment::getAppoinments_id, java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())))
+                        .toList());
+
+        int currentIdx = 0;
+        for (int i = 0; i < sameDayActive.size(); i++) {
+            if (AppointmentStatus.IN_PROGRESS.name().equalsIgnoreCase(sameDayActive.get(i).getStatus())) {
+                currentIdx = i;
+                break;
+            }
+        }
+
+        int insertIdx = Math.min(currentIdx + 10, sameDayActive.size());
+        target.setStatus(AppointmentStatus.CONFIRMED.name());
+        target.setNoShowNote((staffNote != null && !staffNote.isBlank())
+                ? staffNote.trim()
+                : "CSKH đã liên hệ được — xếp lại sau 10 số");
+        sameDayActive.add(insertIdx, target);
+
+        for (int i = 0; i < sameDayActive.size(); i++) {
+            sameDayActive.get(i).setQueueOrder(i + 1);
+        }
+        appoinmentRepository.saveAll(sameDayActive);
+        log.info("Đã xếp lại lịch hẹn #{} vào vị trí #{} (sau {} lượt) trong hàng đợi ngày {}",
+                appointmentId, insertIdx + 1, Math.min(10, sameDayActive.size() - 1), targetDate);
+        return target;
+    }
+
+    public Appoinment cancelNoShow(Long appointmentId, String reason) {
+        Appoinment target = appoinmentRepository.findById(appointmentId)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy lịch hẹn ID: " + appointmentId));
+        AppointmentStatus currentStatus = parseStatus(target.getStatus());
+        validateStatusTransition(currentStatus, AppointmentStatus.NO_SHOW_CANCELLED);
+        target.setStatus(AppointmentStatus.NO_SHOW_CANCELLED.name());
+        target.setNoShowNote((reason != null && !reason.isBlank())
+                ? reason.trim()
+                : "Không liên hệ được bệnh nhân — hủy số");
+        if (target.getDoctorSlot() != null) {
+            doctorSlotsService.releaseSlot(target.getDoctorSlot());
+        }
+        return appoinmentRepository.save(target);
+    }
+
+    private Integer computeNextQueueOrder(Long doctorId, LocalDate date) {
+        if (doctorId == null || date == null) {
+            return 1;
+        }
+        int maxOrder = 0;
+        for (Appoinment a : appoinmentRepository.findByDoctorId(doctorId)) {
+            if (Objects.equals(a.getDate(), date) && a.getQueueOrder() != null && a.getQueueOrder() > maxOrder) {
+                maxOrder = a.getQueueOrder();
+            }
+        }
+        return maxOrder + 1;
     }
 
     public Appoinment confirmAppointment(Long doctorId, Long appointmentId) {
@@ -436,7 +573,7 @@ public class AppoinmentService {
             doctorSlotsService.occupySpecificSlot(appointment.getDoctorSlot());
         }
         if (appointment.getCheckedInAt() == null) {
-            appointment.setCheckedInAt(LocalDateTime.now(CLINIC_ZONE));
+            appointment.setCheckedInAt(LocalDateTime.now(ClinicTimeConstants.CLINIC_ZONE));
         }
         appointment.setStatus(AppointmentStatus.CONFIRMED.name());
         return appoinmentRepository.save(appointment);
@@ -456,7 +593,7 @@ public class AppoinmentService {
         }
 
         AppointmentStatus currentStatus = parseStatus(appointment.getStatus());
-        LocalDateTime now = LocalDateTime.now(CLINIC_ZONE);
+        LocalDateTime now = LocalDateTime.now(ClinicTimeConstants.CLINIC_ZONE);
         if (currentStatus == AppointmentStatus.IN_PROGRESS) {
             if (appointment.getCheckedInAt() == null) {
                 appointment.setCheckedInAt(now);
@@ -494,7 +631,7 @@ public class AppoinmentService {
         AppointmentStatus currentStatus = parseStatus(appointment.getStatus());
         validateStatusTransition(currentStatus, AppointmentStatus.COMPLETED);
 
-        LocalDateTime now = LocalDateTime.now(CLINIC_ZONE);
+        LocalDateTime now = LocalDateTime.now(ClinicTimeConstants.CLINIC_ZONE);
         if (appointment.getCheckedInAt() == null) {
             appointment.setCheckedInAt(now);
         }
@@ -524,7 +661,7 @@ public class AppoinmentService {
             AppointmentStatus targetStatus = parseStatus(appoinmentRequestDTO.getStatus());
             validateStatusTransition(currentStatus, targetStatus);
             existingAppointment.setStatus(targetStatus.name());
-            LocalDateTime now = LocalDateTime.now(CLINIC_ZONE);
+            LocalDateTime now = LocalDateTime.now(ClinicTimeConstants.CLINIC_ZONE);
             if (targetStatus == AppointmentStatus.COMPLETED || targetStatus == AppointmentStatus.CANCELLED) {
                 if (targetStatus == AppointmentStatus.COMPLETED) {
                     if (existingAppointment.getCheckedInAt() == null) existingAppointment.setCheckedInAt(now);
@@ -705,16 +842,12 @@ public class AppoinmentService {
         if (request.getDate() != null) {
             return request.getDate();
         }
-        return LocalDate.now(CLINIC_ZONE);
+        return LocalDate.now(ClinicTimeConstants.CLINIC_ZONE);
     }
 
     public void verifyAppointmentAccess(Long appointmentId, Authentication authentication) {
-        if (authentication == null || !authentication.isAuthenticated()) {
-            throw new AccessDeniedException("Vui lòng đăng nhập để tiếp tục");
-        }
-        boolean isAdmin = authentication.getAuthorities().stream()
-                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
-        if (isAdmin) {
+        SecurityHelper.requireAuthenticated(authentication);
+        if (SecurityHelper.isAdmin(authentication)) {
             return;
         }
         Appoinment appointment = appoinmentRepository.findById(appointmentId)
@@ -776,7 +909,7 @@ public class AppoinmentService {
     }
 
     private void validateDoctorAllowedForNewBooking(Doctor doctor) {
-        if (doctor != null && (!doctor.isActive() || !DoctorService.isAllowedSpecialty(doctor.getSpecialty()))) {
+        if (doctor != null && (!doctor.isActive() || !ClinicSpecialty.isAllowed(doctor.getSpecialty()))) {
             throw new RuntimeException(
                     "Bác sĩ thuộc chuyên khoa tạm ngưng tiếp nhận đặt lịch mới. Vui lòng chọn khoa Nội tổng quát hoặc Nhi.");
         }
@@ -786,8 +919,8 @@ public class AppoinmentService {
         if (date == null) {
             throw new RuntimeException("Ngày khám không được để trống");
         }
-        LocalDate today = LocalDate.now(CLINIC_ZONE);
-        LocalTime now = LocalTime.now(CLINIC_ZONE);
+        LocalDate today = LocalDate.now(ClinicTimeConstants.CLINIC_ZONE);
+        LocalTime now = LocalTime.now(ClinicTimeConstants.CLINIC_ZONE);
         if (date.isBefore(today)) {
             throw new RuntimeException("Không thể đặt lịch hoặc chọn ngày trong quá khứ");
         }
@@ -838,8 +971,8 @@ public class AppoinmentService {
 
     private String resolvePhone(BookingRequest request, User user) {
         if (request.getPhone() != null && !request.getPhone().isBlank()) {
-            String digits = request.getPhone().replaceAll("[^0-9]", "");
-            if (!digits.isEmpty()) {
+            String digits = ClinicTextUtils.normalizePhoneDigits(request.getPhone());
+            if (digits != null) {
                 return digits;
             }
         }

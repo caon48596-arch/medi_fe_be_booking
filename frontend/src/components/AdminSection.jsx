@@ -7,14 +7,18 @@ import {
   Trash2,
   Edit3,
   X,
-  AlertTriangle,
   FolderTree,
-  LayoutDashboard,
   Users,
   CalendarCheck,
   UserCheck,
 } from 'lucide-react';
 import { adminApi, userApi } from '../services/api';
+import {
+  formatDateVN,
+  formatTimeShort,
+  formatPatientAge,
+  getStatusBadge as getStatusBadgeMeta,
+} from '../utils/formatters';
 
 const SPECIALTY_OPTIONS = ['Nội tổng quát', 'Nhi'];
 
@@ -24,20 +28,10 @@ const STATUS_FILTERS = [
   { value: 'REASSIGNED_PENDING', label: 'Chờ BS thay thế' },
   { value: 'CONFIRMED', label: 'Đã xác nhận' },
   { value: 'COMPLETED', label: 'Đã khám' },
+  { value: 'NO_SHOW_PENDING_CALL', label: 'Chờ CSKH gọi lại' },
+  { value: 'NO_SHOW_CANCELLED', label: 'Hủy do vắng mặt' },
   { value: 'CANCELLED', label: 'Đã hủy' },
 ];
-
-const formatDateVN = (isoDate) => {
-  if (!isoDate) return '--';
-  const parts = String(isoDate).split('-');
-  if (parts.length !== 3) return isoDate;
-  return `${parts[2]}/${parts[1]}/${parts[0]}`;
-};
-
-const formatTimeShort = (timeStr) => {
-  if (!timeStr) return '--:--';
-  return String(timeStr).slice(0, 5);
-};
 
 export default function AdminSection({ currentUser, showToast, activeTab: controlledTab, onTabChange }) {
   const [internalTab, setInternalTab] = useState('overview'); // 'overview' | 'doctors' | 'appointments' | 'patients' | 'catalog'
@@ -74,6 +68,17 @@ export default function AdminSection({ currentUser, showToast, activeTab: contro
     price: '',
   });
 
+  // Staff accounts state (ROLE_STAFF)
+  const [staffList, setStaffList] = useState([]);
+  const [newStaffForm, setNewStaffForm] = useState({
+    username: '',
+    fullName: '',
+    email: '',
+    phone: '',
+    password: '',
+  });
+  const [creatingStaff, setCreatingStaff] = useState(false);
+
   // Appointments state
   const [appointments, setAppointments] = useState([]);
   const [loadingAppointments, setLoadingAppointments] = useState(false);
@@ -82,14 +87,13 @@ export default function AdminSection({ currentUser, showToast, activeTab: contro
 
   // Catalog state (Khoa -> Bệnh -> Triệu chứng)
   const [catalogDepartments, setCatalogDepartments] = useState([]);
-  const [emergencySignsList, setEmergencySignsList] = useState([]);
   const [loadingCatalog, setLoadingCatalog] = useState(false);
   const [selectedDeptId, setSelectedDeptId] = useState(null);
   const [savingCatalog, setSavingCatalog] = useState(false);
 
   const [deptModalOpen, setDeptModalOpen] = useState(false);
   const [editingDept, setEditingDept] = useState(null);
-  const [deptForm, setDeptForm] = useState({ code: '', name: '', description: '', active: true });
+  const [deptForm, setDeptForm] = useState({ code: '', name: '', description: '' });
 
   const [diseaseModalOpen, setDiseaseModalOpen] = useState(false);
   const [editingDisease, setEditingDisease] = useState(null);
@@ -97,68 +101,131 @@ export default function AdminSection({ currentUser, showToast, activeTab: contro
 
   const [symptomModalOpen, setSymptomModalOpen] = useState(false);
   const [editingSymptom, setEditingSymptom] = useState(null);
-  const [symptomForm, setSymptomForm] = useState({ diseaseId: '', name: '', emergency: false, active: true });
+  const [symptomForm, setSymptomForm] = useState({ diseaseId: '', name: '', active: true });
 
   useEffect(() => {
-    loadDoctors();
-    loadAppointments();
-    loadUsers();
-    loadCatalog();
+    let cancelled = false;
+    const isCancelled = () => cancelled;
+    loadDoctors(isCancelled);
+    loadAppointments(isCancelled);
+    loadUsers(isCancelled);
+    loadCatalog(isCancelled);
+    loadStaff(isCancelled);
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  const loadUsers = async () => {
-    setLoadingUsers(true);
+  const loadStaff = async (isCancelled = () => false) => {
+    const checkCancelled = () => typeof isCancelled === 'function' && isCancelled();
     try {
-      const res = await userApi.getAllUsers();
-      setUsers(Array.isArray(res.data) ? res.data : []);
+      const res = await adminApi.getStaff();
+      if (checkCancelled()) return;
+      setStaffList(Array.isArray(res.data) ? res.data : []);
     } catch {
-      setUsers([]);
-    } finally {
-      setLoadingUsers(false);
+      if (checkCancelled()) return;
+      setStaffList([]);
     }
   };
 
-  const loadCatalog = async () => {
+  const handleCreateStaff = async (e) => {
+    e.preventDefault();
+    setCreatingStaff(true);
+    try {
+      await adminApi.createStaff(newStaffForm);
+      setNewStaffForm({ username: '', fullName: '', email: '', phone: '', password: '' });
+      await loadStaff();
+      showToast?.('Đã tạo tài khoản nhân viên quầy thành công.');
+    } catch (err) {
+      showToast?.(err.message || 'Không tạo được tài khoản nhân viên.', 'error');
+    } finally {
+      setCreatingStaff(false);
+    }
+  };
+
+  const handleToggleStaff = async (staffId) => {
+    try {
+      const res = await adminApi.toggleStaffActive(staffId);
+      await loadStaff();
+      showToast?.(res.message || 'Đã cập nhật trạng thái nhân viên.');
+    } catch (err) {
+      showToast?.(err.message || 'Không cập nhật được trạng thái nhân viên.', 'error');
+    }
+  };
+
+  const loadUsers = async (isCancelled = () => false) => {
+    const checkCancelled = () => typeof isCancelled === 'function' && isCancelled();
+    setLoadingUsers(true);
+    try {
+      const res = await userApi.getAllUsers();
+      if (checkCancelled()) return;
+      setUsers(Array.isArray(res.data) ? res.data : []);
+    } catch (err) {
+      if (checkCancelled()) return;
+      setUsers([]);
+      showToast?.(err.message || 'Không tải được danh sách bệnh nhân.', 'error');
+    } finally {
+      if (!checkCancelled()) {
+        setLoadingUsers(false);
+      }
+    }
+  };
+
+  const loadCatalog = async (isCancelled = () => false) => {
+    const checkCancelled = () => typeof isCancelled === 'function' && isCancelled();
     setLoadingCatalog(true);
     try {
       const res = await adminApi.getCatalogTree();
+      if (checkCancelled()) return;
       const depts = Array.isArray(res.data?.departments) ? res.data.departments : [];
       setCatalogDepartments(depts);
-      setEmergencySignsList(Array.isArray(res.data?.emergencySymptoms) ? res.data.emergencySymptoms : []);
       setSelectedDeptId((prev) => {
         if (prev && depts.some((d) => d.id === prev)) return prev;
         return depts[0]?.id || null;
       });
     } catch (err) {
+      if (checkCancelled()) return;
       showToast?.(err.message || 'Không tải được danh mục bệnh & triệu chứng.', 'error');
     } finally {
-      setLoadingCatalog(false);
+      if (!checkCancelled()) {
+        setLoadingCatalog(false);
+      }
     }
   };
 
-  const loadDoctors = async () => {
+  const loadDoctors = async (isCancelled = () => false) => {
+    const checkCancelled = () => typeof isCancelled === 'function' && isCancelled();
     setLoadingDoctors(true);
     try {
       const res = await adminApi.getDoctors();
+      if (checkCancelled()) return;
       setDoctors(Array.isArray(res.data) ? res.data : []);
     } catch (err) {
+      if (checkCancelled()) return;
       showToast?.(err.message || 'Không tải được danh sách bác sĩ.', 'error');
     } finally {
-      setLoadingDoctors(false);
+      if (!checkCancelled()) {
+        setLoadingDoctors(false);
+      }
     }
   };
 
-  const loadAppointments = async () => {
+  const loadAppointments = async (isCancelled = () => false) => {
+    const checkCancelled = () => typeof isCancelled === 'function' && isCancelled();
     setLoadingAppointments(true);
     try {
       const res = await adminApi.getAppointments();
+      if (checkCancelled()) return;
       const list = Array.isArray(res.data) ? res.data : [];
       list.sort((a, b) => (b.appoinments_id || 0) - (a.appoinments_id || 0));
       setAppointments(list);
     } catch (err) {
+      if (checkCancelled()) return;
       showToast?.(err.message || 'Không tải được danh sách lịch hẹn.', 'error');
     } finally {
-      setLoadingAppointments(false);
+      if (!checkCancelled()) {
+        setLoadingAppointments(false);
+      }
     }
   };
 
@@ -290,7 +357,6 @@ export default function AdminSection({ currentUser, showToast, activeTab: contro
       code: dept.code || '',
       name: dept.name || '',
       description: dept.description || '',
-      active: dept.active !== false,
     });
     setDeptModalOpen(true);
   };
@@ -396,7 +462,6 @@ export default function AdminSection({ currentUser, showToast, activeTab: contro
     setSymptomForm({
       diseaseId: String(diseaseId),
       name: '',
-      emergency: false,
       active: true,
     });
     setSymptomModalOpen(true);
@@ -407,7 +472,6 @@ export default function AdminSection({ currentUser, showToast, activeTab: contro
     setSymptomForm({
       diseaseId: String(symptom.diseaseId || diseaseId),
       name: symptom.name || '',
-      emergency: symptom.emergency === true,
       active: symptom.active !== false,
     });
     setSymptomModalOpen(true);
@@ -424,7 +488,6 @@ export default function AdminSection({ currentUser, showToast, activeTab: contro
       const payload = {
         diseaseId: Number(symptomForm.diseaseId),
         name: symptomForm.name.trim(),
-        emergency: symptomForm.emergency,
         active: symptomForm.active,
       };
       if (editingSymptom) {
@@ -455,14 +518,8 @@ export default function AdminSection({ currentUser, showToast, activeTab: contro
   };
 
   const getStatusBadge = (status) => {
-    if (status === 'COMPLETED') return <span className="badge badge-completed">Đã khám</span>;
-    if (status === 'CANCELLED' || (status && status.startsWith('REJECT'))) {
-      return <span className="badge badge-cancelled">Đã hủy</span>;
-    }
-    if (status === 'PENDING' || status === 'REASSIGNED_PENDING') {
-      return <span className="badge badge-empty">Chờ xác nhận</span>;
-    }
-    return <span className="badge badge-confirmed">Đã xác nhận</span>;
+    const meta = getStatusBadgeMeta(status);
+    return <span className={meta.className}>{meta.label}</span>;
   };
 
   return (
@@ -525,6 +582,15 @@ export default function AdminSection({ currentUser, showToast, activeTab: contro
             <button
               type="button"
               role="tab"
+              aria-selected={activeTab === 'staff'}
+              className={`segmented-tab ${activeTab === 'staff' ? 'active' : ''}`}
+              onClick={() => setActiveTab('staff')}
+            >
+              Nhân viên ({staffList.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={activeTab === 'patients'}
               className={`segmented-tab ${activeTab === 'patients' ? 'active' : ''}`}
               onClick={() => setActiveTab('patients')}
@@ -549,22 +615,22 @@ export default function AdminSection({ currentUser, showToast, activeTab: contro
         <div className="page-stack" style={{ gap: '16px' }}>
           <div className="admin-stats-grid">
             <button type="button" className="card admin-stat-card" onClick={() => setActiveTab('appointments')}>
-              <div className="admin-stat-icon"><CalendarCheck size={20} color="#0284C7" /></div>
+              <div className="admin-stat-icon"><CalendarCheck size={20} color="#244d54" /></div>
               <div className="admin-stat-value">{appointments.length}</div>
               <div className="admin-stat-label">Tổng lịch hẹn</div>
             </button>
             <button type="button" className="card admin-stat-card" onClick={() => setActiveTab('doctors')}>
-              <div className="admin-stat-icon"><UserCheck size={20} color="#0284C7" /></div>
+              <div className="admin-stat-icon"><UserCheck size={20} color="#244d54" /></div>
               <div className="admin-stat-value">{doctors.length}</div>
               <div className="admin-stat-label">Bác sĩ hệ thống</div>
             </button>
             <button type="button" className="card admin-stat-card" onClick={() => setActiveTab('patients')}>
-              <div className="admin-stat-icon"><Users size={20} color="#0284C7" /></div>
+              <div className="admin-stat-icon"><Users size={20} color="#244d54" /></div>
               <div className="admin-stat-value">{users.length}</div>
               <div className="admin-stat-label">Tài khoản bệnh nhân</div>
             </button>
             <button type="button" className="card admin-stat-card" onClick={() => setActiveTab('catalog')}>
-              <div className="admin-stat-icon"><FolderTree size={20} color="#0284C7" /></div>
+              <div className="admin-stat-icon"><FolderTree size={20} color="#244d54" /></div>
               <div className="admin-stat-value">{catalogDepartments.length}</div>
               <div className="admin-stat-label">Chuyên khoa &amp; Danh mục</div>
             </button>
@@ -640,7 +706,11 @@ export default function AdminSection({ currentUser, showToast, activeTab: contro
                         <div className="td-muted">{doc.email || '--'}</div>
                       </td>
                       <td data-label="Chuyên khoa">
-                        <span>{doc.specialty || '--'}</span>
+                        {doc.specialty ? (
+                          <span>{doc.specialty}</span>
+                        ) : (
+                          <span className="badge badge-empty">Chưa phân khoa</span>
+                        )}
                         {doc.specialty && !SPECIALTY_OPTIONS.includes(doc.specialty) && (
                           <span className="badge badge-empty" style={{ marginLeft: '6px' }}>
                             Khoa cũ (đang ẩn)
@@ -762,9 +832,7 @@ export default function AdminSection({ currentUser, showToast, activeTab: contro
                             {app.patientAge != null && (
                               <span className="td-muted">
                                 {' '}
-                                ({app.patientAge === 0 && app.patientAgeMonths != null
-                                  ? `${app.patientAgeMonths} tháng tuổi`
-                                  : `${app.patientAge} tuổi`})
+                                ({formatPatientAge(app.patientAge, app.patientAgeMonths)})
                               </span>
                             )}
                           </div>
@@ -886,13 +954,104 @@ export default function AdminSection({ currentUser, showToast, activeTab: contro
         </div>
       )}
 
+      {/* ==================== TAB NHÂN VIÊN QUẦY (ROLE_STAFF) ==================== */}
+      {activeTab === 'staff' && (
+        <div className="card">
+          <div className="card-header">
+            <h2 className="card-title">Quản lý tài khoản Nhân viên quầy / CSKH / Kho thuốc ({staffList.length})</h2>
+          </div>
+
+          <form onSubmit={handleCreateStaff} className="inventory-add-form" style={{ marginBottom: '18px' }}>
+            <input
+              type="text"
+              className="form-control"
+              placeholder="Tên đăng nhập *"
+              value={newStaffForm.username}
+              onChange={(e) => setNewStaffForm((p) => ({ ...p, username: e.target.value }))}
+              required
+            />
+            <input
+              type="text"
+              className="form-control"
+              placeholder="Họ tên *"
+              value={newStaffForm.fullName}
+              onChange={(e) => setNewStaffForm((p) => ({ ...p, fullName: e.target.value }))}
+              required
+            />
+            <input
+              type="email"
+              className="form-control"
+              placeholder="Email (tùy chọn)"
+              value={newStaffForm.email}
+              onChange={(e) => setNewStaffForm((p) => ({ ...p, email: e.target.value }))}
+            />
+            <input
+              type="password"
+              className="form-control"
+              placeholder="Mật khẩu (>= 6 ký tự) *"
+              minLength={6}
+              value={newStaffForm.password}
+              onChange={(e) => setNewStaffForm((p) => ({ ...p, password: e.target.value }))}
+              required
+            />
+            <button type="submit" className="btn btn-primary btn-sm" disabled={creatingStaff}>
+              {creatingStaff ? 'Đang tạo...' : 'Thêm nhân viên'}
+            </button>
+          </form>
+
+          {staffList.length === 0 ? (
+            <div className="empty-box">Chưa có tài khoản nhân viên quầy nào.</div>
+          ) : (
+            <div className="table-wrap">
+              <table className="clean-table">
+                <thead>
+                  <tr>
+                    <th>Tài khoản</th>
+                    <th>Họ tên</th>
+                    <th>Email / SĐT</th>
+                    <th>Trạng thái</th>
+                    <th style={{ textAlign: 'right' }}>Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {staffList.map((st) => (
+                    <tr key={st.user_id}>
+                      <td data-label="Tài khoản"><strong>{st.username}</strong></td>
+                      <td data-label="Họ tên">{st.full_name || '--'}</td>
+                      <td data-label="Email / SĐT">
+                        <div>{st.email || '--'}</div>
+                        <div className="td-muted">{st.phone || '--'}</div>
+                      </td>
+                      <td data-label="Trạng thái">
+                        <span className={`badge ${st.active ? 'badge-completed' : 'badge-cancelled'}`}>
+                          {st.active ? 'Đang hoạt động' : 'Đã khóa'}
+                        </span>
+                      </td>
+                      <td data-label="Thao tác" className="actions-cell">
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => handleToggleStaff(st.user_id)}
+                        >
+                          {st.active ? 'Khóa tài khoản' : 'Mở khóa'}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* ==================== TAB 3: DANH MỤC KHOA -> BỆNH -> TRIỆU CHỨNG ==================== */}
       {activeTab === 'catalog' && (
         <div className="page-stack" style={{ gap: '16px' }}>
           <div className="card">
             <div className="card-header">
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <FolderTree size={18} color="#0284C7" />
+                <FolderTree size={18} color="#244d54" />
                 <h2 className="card-title">Danh mục Khoa → Bệnh → Triệu chứng</h2>
               </div>
               <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
@@ -908,16 +1067,6 @@ export default function AdminSection({ currentUser, showToast, activeTab: contro
                 </button>
               </div>
             </div>
-
-            {emergencySignsList.length > 0 && (
-              <div className="inline-alert inline-alert-danger" style={{ marginBottom: '16px' }}>
-                <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
-                <div>
-                  <strong>Dấu hiệu nguy hiểm cảnh báo cấp cứu ngay:</strong>{' '}
-                  {emergencySignsList.join(', ')}.
-                </div>
-              </div>
-            )}
 
             {loadingCatalog ? (
               <div className="empty-box">Đang tải danh mục...</div>
@@ -1037,14 +1186,11 @@ export default function AdminSection({ currentUser, showToast, activeTab: contro
                                   disease.symptoms.map((sym) => (
                                     <div
                                       key={sym.id}
-                                      className={`catalog-symptom-tag ${sym.emergency ? 'is-emergency' : ''} ${
+                                      className={`catalog-symptom-tag ${
                                         !sym.active ? 'is-inactive' : ''
                                       }`}
                                     >
                                       <span>{sym.name}</span>
-                                      {sym.emergency && (
-                                        <span className="catalog-emergency-pill">Nguy hiểm</span>
-                                      )}
                                       <button
                                         type="button"
                                         className="catalog-tag-btn"
@@ -1348,14 +1494,6 @@ export default function AdminSection({ currentUser, showToast, activeTab: contro
                   required
                 />
               </div>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px', color: '#B91C1C', fontWeight: 600 }}>
-                <input
-                  type="checkbox"
-                  checked={symptomForm.emergency}
-                  onChange={(e) => setSymptomForm({ ...symptomForm, emergency: e.target.checked })}
-                />
-                <span>Đây là dấu hiệu nguy hiểm (hiện cảnh báo cấp cứu ngay)</span>
-              </label>
               <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px' }}>
                 <input
                   type="checkbox"

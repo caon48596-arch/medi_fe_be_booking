@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.Properties;
 import java.util.Set;
@@ -11,6 +12,7 @@ import java.util.Set;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.JavaMailSenderImpl;
 import org.springframework.mail.javamail.MimeMessageHelper;
@@ -44,6 +46,7 @@ public class EmailService implements OtpNotificationSender {
 
     private final ObjectProvider<JavaMailSender> mailSenderProvider;
     private final JavaMailSender directMailSender;
+    private final Environment environment;
 
     @Value("${spring.mail.host:${MAIL_HOST:}}")
     private String mailHost;
@@ -76,14 +79,16 @@ public class EmailService implements OtpNotificationSender {
     private boolean fallbackOnError = true;
 
     @Autowired
-    public EmailService(ObjectProvider<JavaMailSender> mailSenderProvider) {
+    public EmailService(ObjectProvider<JavaMailSender> mailSenderProvider, Environment environment) {
         this.mailSenderProvider = mailSenderProvider;
         this.directMailSender = null;
+        this.environment = environment;
     }
 
     public EmailService(JavaMailSender mailSender) {
         this.mailSenderProvider = null;
         this.directMailSender = mailSender;
+        this.environment = null;
     }
 
     @PostConstruct
@@ -150,7 +155,11 @@ public class EmailService implements OtpNotificationSender {
         }
 
         if (!isMailConfigured()) {
-            log.info("SMTP chưa cấu hình trong môi trường hiện tại; OTP đăng nhập cho {} ({}): {}", roleName, email, otp);
+            if (isDevOrLocalProfile()) {
+                log.info("SMTP chưa cấu hình trong môi trường hiện tại; OTP đăng nhập cho {} ({}): {}", roleName, email, otp);
+            } else {
+                log.info("SMTP chưa cấu hình trong môi trường hiện tại; đã tạo OTP đăng nhập cho {} ({})", roleName, email);
+            }
             return false;
         }
 
@@ -168,14 +177,59 @@ public class EmailService implements OtpNotificationSender {
         } catch (Exception e) {
             log.error("Lỗi gửi email OTP qua SMTP tới {}: {}", email, e.getMessage(), e);
             if (fallbackOnError) {
-                log.warn("Kích hoạt chế độ dự phòng OTP (MAIL_FALLBACK_ON_ERROR=true) cho {} ({}): {}", roleName, email, otp);
+                if (isDevOrLocalProfile()) {
+                    log.warn("Kích hoạt chế độ dự phòng OTP (MAIL_FALLBACK_ON_ERROR=true) cho {} ({}): {}", roleName, email, otp);
+                } else {
+                    log.warn("Kích hoạt chế độ dự phòng OTP (MAIL_FALLBACK_ON_ERROR=true) cho {} ({})", roleName, email);
+                }
             }
             return false;
         }
     }
 
-    public void sendOtp(String email, int otp) {
-        sendLoginOtp(email, otp, "Bệnh nhân / Bác sĩ");
+    @Override
+    public boolean sendDoctorActionOtpWithStatus(
+            String email,
+            int otp,
+            String subjectTitle,
+            String actionDescription) {
+        if (email == null || email.isBlank()) {
+            throw new RuntimeException("Vui lòng nhập email hợp lệ để nhận mã OTP.");
+        }
+
+        if (!isMailConfigured()) {
+            if (isDevOrLocalProfile()) {
+                log.info("SMTP chưa cấu hình; OTP {} cho Bác sĩ ({}): {}", actionDescription, email, otp);
+            } else {
+                log.info("SMTP chưa cấu hình; đã tạo OTP {} cho Bác sĩ ({})", actionDescription, email);
+            }
+            return false;
+        }
+
+        String subject = subjectTitle + " - " + DEFAULT_FROM_NAME;
+        String textContent = "Kính gửi Bác sĩ,\n\n"
+                + "Mã OTP 6 chữ số để " + actionDescription + " tại hệ thống " + DEFAULT_FROM_NAME + " là: " + otp + "\n\n"
+                + "Mã OTP có hiệu lực trong vòng 5 phút.\n"
+                + "Vui lòng không chia sẻ mã này cho bất kỳ ai để bảo mật tài khoản.\n\n"
+                + "Trân trọng,\n"
+                + DEFAULT_FROM_NAME;
+
+        try {
+            sendViaSmtp(email.trim(), subject, textContent, "OTP " + actionDescription);
+            return true;
+        } catch (Exception e) {
+            log.error("Lỗi gửi email OTP ({}) qua SMTP tới {}: {}", actionDescription, email, e.getMessage(), e);
+            if (fallbackOnError) {
+                log.warn("Kích hoạt dự phòng OTP ({}) cho {} (MAIL_FALLBACK_ON_ERROR=true)", actionDescription, email);
+                return false;
+            }
+            throw new RuntimeException("Không thể gửi email OTP qua SMTP. Vui lòng kiểm tra cấu hình MAIL_USERNAME / MAIL_PASSWORD.");
+        }
+    }
+
+    private boolean isDevOrLocalProfile() {
+        return environment != null && Arrays.stream(environment.getActiveProfiles())
+                .anyMatch(p -> "dev".equalsIgnoreCase(p) || "local".equalsIgnoreCase(p));
     }
 
     @Async

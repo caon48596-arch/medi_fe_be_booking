@@ -4,9 +4,9 @@ import java.util.List;
 import java.util.Map;
 
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -20,6 +20,8 @@ import com.emedical.booking.dto.DoctorDTO.RegisterDoctorRequest;
 import com.emedical.booking.dto.ResponseDTO.ResponseDTO;
 import com.emedical.booking.entity.Appoinment;
 import com.emedical.booking.entity.Doctor;
+import com.emedical.booking.entity.User;
+import com.emedical.booking.repository.UserRepository;
 import com.emedical.booking.service.AppoinmentService;
 import com.emedical.booking.service.DoctorService;
 
@@ -32,6 +34,8 @@ public class AdminController {
 
     private final DoctorService doctorService;
     private final AppoinmentService appoinmentService;
+    private final UserRepository userRepository;
+    private final PasswordEncoder passwordEncoder;
 
     @GetMapping("/doctors")
     public ResponseEntity<ResponseDTO<List<Doctor>>> getAllDoctors() {
@@ -86,8 +90,7 @@ public class AdminController {
         return ResponseEntity.ok(new ResponseDTO<>(true, "Lấy toàn bộ lịch hẹn thành công", list));
     }
 
-    @PatchMapping("/appointments/{id}/status")
-    @PutMapping("/appointments/{id}/status")
+    @RequestMapping(value = "/appointments/{id}/status", method = { RequestMethod.PATCH, RequestMethod.PUT })
     public ResponseEntity<ResponseDTO<Appoinment>> updateAppointmentStatus(
             @PathVariable Long id,
             @RequestBody Map<String, String> body) {
@@ -106,5 +109,60 @@ public class AdminController {
     public ResponseEntity<ResponseDTO<Appoinment>> cancelAppointment(@PathVariable Long id) {
         Appoinment cancelled = appoinmentService.cancelAppointment(id);
         return ResponseEntity.ok(new ResponseDTO<>(true, "Đã hủy lịch hẹn thành công", cancelled));
+    }
+
+    // ==================== QUẢN LÝ NHÂN VIÊN QUẦY (ROLE_STAFF) ====================
+    @GetMapping("/staff")
+    public ResponseEntity<ResponseDTO<List<User>>> getAllStaff() {
+        List<User> staffList = userRepository.findAll().stream()
+                .filter(u -> "ROLE_STAFF".equalsIgnoreCase(u.getRole()))
+                .toList();
+        return ResponseEntity.ok(new ResponseDTO<>(true, "Lấy danh sách nhân viên quầy thành công", staffList));
+    }
+
+    @PostMapping("/staff")
+    public ResponseEntity<ResponseDTO<User>> createStaff(@RequestBody Map<String, String> body) {
+        if (body == null) {
+            throw new IllegalArgumentException("Thiếu thông tin nhân viên.");
+        }
+        String username = body.get("username") != null ? body.get("username").trim() : "";
+        String email = body.get("email") != null ? body.get("email").trim().toLowerCase() : null;
+        String password = body.get("password") != null ? body.get("password") : "";
+        String fullName = body.get("fullName") != null ? body.get("fullName").trim() : username;
+        String phone = body.get("phone") != null ? body.get("phone").trim() : null;
+
+        if (username.isEmpty() || password.length() < 6) {
+            throw new IllegalArgumentException("Vui lòng nhập tên đăng nhập và mật khẩu tối thiểu 6 ký tự.");
+        }
+        if (userRepository.existsByUsername(username)) {
+            throw new IllegalArgumentException("Tên đăng nhập đã tồn tại.");
+        }
+        if (email != null && !email.isBlank() && userRepository.findByEmailIgnoreCase(email).isPresent()) {
+            throw new IllegalArgumentException("Email đã được sử dụng.");
+        }
+
+        User staff = User.builder()
+                .username(username)
+                .email((email != null && !email.isBlank()) ? email : null)
+                .password(passwordEncoder.encode(password))
+                .full_name(fullName)
+                .phone(phone)
+                .role("ROLE_STAFF")
+                .active(true)
+                .build();
+        return ResponseEntity.ok(new ResponseDTO<>(true, "Tạo tài khoản nhân viên quầy thành công", userRepository.save(staff)));
+    }
+
+    @RequestMapping(value = "/staff/{id}/toggle-active", method = { RequestMethod.PATCH, RequestMethod.POST })
+    public ResponseEntity<ResponseDTO<User>> toggleStaffActive(@PathVariable Long id) {
+        User staff = userRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy nhân viên ID: " + id));
+        if (!"ROLE_STAFF".equalsIgnoreCase(staff.getRole())) {
+            throw new IllegalArgumentException("Tài khoản này không phải nhân viên quầy.");
+        }
+        staff.setActive(!staff.isActive());
+        User saved = userRepository.save(staff);
+        String msg = saved.isActive() ? "Đã mở khóa tài khoản nhân viên" : "Đã khóa tài khoản nhân viên";
+        return ResponseEntity.ok(new ResponseDTO<>(true, msg, saved));
     }
 }

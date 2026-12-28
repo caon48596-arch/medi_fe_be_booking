@@ -17,6 +17,8 @@ import com.emedical.booking.entity.ClinicSymptom;
 import com.emedical.booking.repository.ClinicDepartmentRepository;
 import com.emedical.booking.repository.ClinicDiseaseRepository;
 import com.emedical.booking.repository.ClinicSymptomRepository;
+import com.emedical.booking.util.ClinicSpecialty;
+import com.emedical.booking.util.ClinicTextUtils;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -27,10 +29,10 @@ import lombok.extern.slf4j.Slf4j;
 @Transactional
 public class ClinicCatalogService {
 
-    public static final String CODE_INTERNAL = "INTERNAL";
-    public static final String NAME_INTERNAL = "Nội tổng quát";
-    public static final String CODE_PEDIATRICS = "PEDIATRICS";
-    public static final String NAME_PEDIATRICS = "Nhi";
+    public static final String CODE_INTERNAL = ClinicSpecialty.CODE_INTERNAL;
+    public static final String NAME_INTERNAL = ClinicSpecialty.INTERNAL;
+    public static final String CODE_PEDIATRICS = ClinicSpecialty.CODE_PEDIATRICS;
+    public static final String NAME_PEDIATRICS = ClinicSpecialty.PEDIATRICS;
 
     public static final String DISCLAIMER =
             "Hệ thống chỉ gợi ý khoa phù hợp, KHÔNG tự chẩn đoán bệnh. Bác sĩ mới là người thăm khám và kết luận.";
@@ -204,16 +206,6 @@ public class ClinicCatalogService {
         result.put("disclaimer", DISCLAIMER);
         result.put("emergencyMessage", EMERGENCY_WARNING_MESSAGE);
         return result;
-    }
-
-    @Transactional(readOnly = true)
-    public Map<String, Object> suggestDepartment(List<String> selectedSymptoms, String freeText) {
-        return suggestDepartment(null, null, selectedSymptoms, freeText);
-    }
-
-    @Transactional(readOnly = true)
-    public Map<String, Object> suggestDepartment(Integer age, List<String> selectedSymptoms, String freeText) {
-        return suggestDepartment(age, null, selectedSymptoms, freeText);
     }
 
     @Transactional(readOnly = true)
@@ -403,10 +395,6 @@ public class ClinicCatalogService {
         return diseaseRepository.save(disease);
     }
 
-    public void deleteDisease(Long id) {
-        deleteDisease(id, false);
-    }
-
     public void deleteDisease(Long id, boolean confirm) {
         ClinicDisease disease = diseaseRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy bệnh lý ID: " + id));
@@ -471,28 +459,11 @@ public class ClinicCatalogService {
             return false;
         }
         for (String sel : normalizedSelected) {
-            if (sel.equals(normTarget) || containsWholePhrase(sel, normTarget)) {
+            if (sel.equals(normTarget) || ClinicTextUtils.containsWholePhrase(sel, normTarget)) {
                 return true;
             }
         }
-        return !normalizedFreeText.isEmpty() && containsWholePhrase(normalizedFreeText, normTarget);
-    }
-
-    private boolean containsWholePhrase(String text, String phrase) {
-        if (text == null || text.isEmpty() || phrase == null || phrase.isEmpty()) {
-            return false;
-        }
-        int idx = 0;
-        while ((idx = text.indexOf(phrase, idx)) >= 0) {
-            boolean startOk = idx == 0 || !Character.isLetterOrDigit(text.charAt(idx - 1));
-            int endIdx = idx + phrase.length();
-            boolean endOk = endIdx == text.length() || !Character.isLetterOrDigit(text.charAt(endIdx));
-            if (startOk && endOk) {
-                return true;
-            }
-            idx += 1;
-        }
-        return false;
+        return !normalizedFreeText.isEmpty() && ClinicTextUtils.containsWholePhrase(normalizedFreeText, normTarget);
     }
 
     private String normalizeText(String input) {
@@ -500,12 +471,6 @@ public class ClinicCatalogService {
             return "";
         }
         return input.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
-    }
-
-    private String generateCodeFromName(String name) {
-        String cleaned = name.trim().toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]+", "_");
-        cleaned = cleaned.replaceAll("^_+|_+$", "");
-        return cleaned.isEmpty() ? "DEPT_" + System.currentTimeMillis() : cleaned;
     }
 
     private record SeedSymptom(String name, boolean emergency) {

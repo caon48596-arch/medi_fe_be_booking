@@ -24,8 +24,10 @@ import com.emedical.booking.dto.DoctorSlotDTO.GenerateSlotsDTO;
 import com.emedical.booking.dto.ResponseDTO.ResponseDTO;
 import com.emedical.booking.entity.Doctor;
 import com.emedical.booking.entity.DoctorSlot;
+import com.emedical.booking.security.SecurityHelper;
 import com.emedical.booking.service.DoctorService;
 import com.emedical.booking.service.DoctorSlotsService;
+import com.emedical.booking.util.ClinicSpecialty;
 
 import lombok.RequiredArgsConstructor;
 
@@ -41,8 +43,8 @@ public class DoctorSlotsController {
     public ResponseEntity<ResponseDTO<List<DoctorSlot>>> createDoctorSlots(
             @RequestBody GenerateSlotsDTO generateSlotsDTO,
             Authentication authentication) {
-        requireDoctorOrAdmin(authentication);
-        if (!isAdmin(authentication)) {
+        SecurityHelper.requireDoctorOrAdmin(authentication, "Chỉ bác sĩ hoặc quản trị viên mới có quyền thao tác khung giờ");
+        if (!SecurityHelper.isAdmin(authentication)) {
             Doctor currentDoctor = doctorService.getByUsername(authentication.getName());
             if (generateSlotsDTO.getDoctorId() != null
                     && !generateSlotsDTO.getDoctorId().equals(currentDoctor.getDoctor_id())) {
@@ -63,14 +65,11 @@ public class DoctorSlotsController {
                 ? doctorId
                 : (generateSlotsDTO != null ? generateSlotsDTO.getDoctorId() : null);
         List<DoctorSlot> doctorSlots = doctorSlotsService.readDoctorSlots(targetDoctorId);
-        boolean isStaff = authentication != null && authentication.isAuthenticated()
-                && authentication.getAuthorities().stream()
-                        .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()) || "ROLE_DOCTOR".equals(a.getAuthority()));
-        if (!isStaff) {
+        if (!SecurityHelper.isStaff(authentication)) {
             doctorSlots = doctorSlots.stream()
                     .filter(slot -> slot.getDoctor() != null
                             && slot.getDoctor().isActive()
-                            && DoctorService.isAllowedSpecialty(slot.getDoctor().getSpecialty()))
+                            && ClinicSpecialty.isAllowed(slot.getDoctor().getSpecialty()))
                     .toList();
         }
         return ResponseEntity.ok(new ResponseDTO<>(true, "Reading doctor slots successfully", doctorSlots));
@@ -90,8 +89,8 @@ public class DoctorSlotsController {
     public ResponseEntity<ResponseDTO<Map<String, Object>>> batchSyncDoctorSlots(
             @RequestBody BatchSyncSlotsRequest request,
             Authentication authentication) {
-        requireDoctorOrAdmin(authentication);
-        if (!isAdmin(authentication)) {
+        SecurityHelper.requireDoctorOrAdmin(authentication, "Chỉ bác sĩ hoặc quản trị viên mới có quyền thao tác khung giờ");
+        if (!SecurityHelper.isAdmin(authentication)) {
             Doctor currentDoctor = doctorService.getByUsername(authentication.getName());
             if (request.getDoctorId() != null && !request.getDoctorId().equals(currentDoctor.getDoctor_id())) {
                 throw new AccessDeniedException("Bạn không có quyền cập nhật khung giờ của bác sĩ khác");
@@ -106,8 +105,8 @@ public class DoctorSlotsController {
     public ResponseEntity<ResponseDTO<DoctorSlot>> updateDoctorSlots(
             @RequestBody GenerateSlotsDTO generateSlotsDTO,
             Authentication authentication) {
-        requireDoctorOrAdmin(authentication);
-        if (!isAdmin(authentication)) {
+        SecurityHelper.requireDoctorOrAdmin(authentication, "Chỉ bác sĩ hoặc quản trị viên mới có quyền thao tác khung giờ");
+        if (!SecurityHelper.isAdmin(authentication)) {
             Doctor currentDoctor = doctorService.getByUsername(authentication.getName());
             doctorSlotsService.verifySlotOwnership(generateSlotsDTO.getDoctorSlotId(), currentDoctor.getDoctor_id());
         }
@@ -120,31 +119,15 @@ public class DoctorSlotsController {
             @PathVariable(required = false) Long id,
             @RequestBody(required = false) GenerateSlotsDTO generateSlotsDTO,
             Authentication authentication) {
-        requireDoctorOrAdmin(authentication);
+        SecurityHelper.requireDoctorOrAdmin(authentication, "Chỉ bác sĩ hoặc quản trị viên mới có quyền thao tác khung giờ");
         Long targetSlotId = id != null
                 ? id
                 : (generateSlotsDTO != null ? generateSlotsDTO.getDoctorSlotId() : null);
-        if (!isAdmin(authentication)) {
+        if (!SecurityHelper.isAdmin(authentication)) {
             Doctor currentDoctor = doctorService.getByUsername(authentication.getName());
             doctorSlotsService.verifySlotOwnership(targetSlotId, currentDoctor.getDoctor_id());
         }
         DoctorSlot doctorSlot = doctorSlotsService.deleteDoctorSlot(targetSlotId);
         return ResponseEntity.ok(new ResponseDTO<>(true, "Deleting doctor slot successfully", doctorSlot));
-    }
-
-    private void requireDoctorOrAdmin(Authentication authentication) {
-        if (authentication == null || !authentication.isAuthenticated()) {
-            throw new AccessDeniedException("Vui lòng đăng nhập để tiếp tục");
-        }
-        boolean allowed = authentication.getAuthorities().stream()
-                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()) || "ROLE_DOCTOR".equals(a.getAuthority()));
-        if (!allowed) {
-            throw new AccessDeniedException("Chỉ bác sĩ hoặc quản trị viên mới có quyền thao tác khung giờ");
-        }
-    }
-
-    private boolean isAdmin(Authentication authentication) {
-        return authentication != null && authentication.getAuthorities().stream()
-                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
     }
 }

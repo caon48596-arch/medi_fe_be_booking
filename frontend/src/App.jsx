@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { AlertCircle, CheckCircle2 } from 'lucide-react';
 import Navbar from './components/Navbar';
 import MobileBottomNav from './components/MobileBottomNav';
@@ -8,6 +8,7 @@ import ClinicHomePage from './components/ClinicHomePage';
 import UserSection from './components/UserSection';
 import DoctorSection from './components/DoctorSection';
 import AdminSection from './components/AdminSection';
+import StaffSection from './components/StaffSection';
 import ParentChildrenSection from './components/ParentChildrenSection';
 import { userApi, doctorApi } from './services/api';
 
@@ -16,7 +17,10 @@ function getInitialUser() {
   const savedRole = localStorage.getItem('EMEDICAL_ROLE');
   if (
     !savedUser ||
-    (savedRole !== 'ROLE_USER' && savedRole !== 'ROLE_DOCTOR' && savedRole !== 'ROLE_ADMIN')
+    (savedRole !== 'ROLE_USER' &&
+      savedRole !== 'ROLE_DOCTOR' &&
+      savedRole !== 'ROLE_STAFF' &&
+      savedRole !== 'ROLE_ADMIN')
   ) {
     return { user: null, role: null };
   }
@@ -31,19 +35,49 @@ export default function App() {
     if (!initial.user) return 'home';
     if (initial.role === 'ROLE_ADMIN') return 'admin';
     if (initial.role === 'ROLE_DOCTOR') return 'doctor';
+    if (initial.role === 'ROLE_STAFF') return 'staff';
     return 'home';
   });
   const [preselectedChildId, setPreselectedChildId] = useState(null);
+  const [preselectedSpecialty, setPreselectedSpecialty] = useState(null);
+  const [preselectedBodyRegions, setPreselectedBodyRegions] = useState([]);
   const [authPortal, setAuthPortal] = useState('PATIENT'); // 'PATIENT' | 'DOCTOR'
   const [authResetSignal, setAuthResetSignal] = useState(0);
 
   // Mobile Bottom Nav coordination state
   const [doctorMobileTab, setDoctorMobileTab] = useState('queue'); // 'queue' | 'exam' | 'rx' | 'slots'
   const [doctorHistorySignal, setDoctorHistorySignal] = useState(0);
-  const [adminActiveTab, setAdminActiveTab] = useState('overview'); // 'overview' | 'appointments' | 'doctors' | 'patients' | 'catalog'
+  const [adminActiveTab, setAdminActiveTab] = useState('overview'); // 'overview' | 'appointments' | 'doctors' | 'staff' | 'patients' | 'catalog'
+  const [staffActiveTab, setStaffActiveTab] = useState('consultations');
 
   const [toast, setToast] = useState(null);
   const toastTimerRef = useRef(null);
+
+  useEffect(() => {
+    const handleUnauthorized = () => {
+      const hadSession = Boolean(
+        localStorage.getItem('EMEDICAL_USER') || localStorage.getItem('EMEDICAL_ROLE')
+      );
+      localStorage.removeItem('EMEDICAL_USER');
+      localStorage.removeItem('EMEDICAL_ROLE');
+      setCurrentUser(null);
+      setCurrentRole(null);
+      setPreselectedChildId(null);
+      if (hadSession) {
+        setAuthPortal('PATIENT');
+        setCurrentView('auth');
+        setAuthResetSignal((prev) => prev + 1);
+        showToast('Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.', 'error');
+      }
+    };
+    window.addEventListener('emedical:unauthorized', handleUnauthorized);
+    return () => {
+      window.removeEventListener('emedical:unauthorized', handleUnauthorized);
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   const showToast = (message, type = 'success') => {
     if (toastTimerRef.current) {
@@ -56,14 +90,8 @@ export default function App() {
   };
 
   const handleNavigate = (nextView) => {
-    if (nextView === 'auth-doctor') {
+    if (nextView === 'auth-doctor' || nextView === 'auth') {
       setAuthPortal('DOCTOR');
-      setCurrentView('auth');
-      setAuthResetSignal((prev) => prev + 1);
-      return;
-    }
-    if (nextView === 'auth') {
-      setAuthPortal('PATIENT');
       setCurrentView('auth');
       setAuthResetSignal((prev) => prev + 1);
       return;
@@ -73,6 +101,8 @@ export default function App() {
         setCurrentView('admin');
       } else if (currentRole === 'ROLE_DOCTOR') {
         setCurrentView('doctor');
+      } else if (currentRole === 'ROLE_STAFF') {
+        setCurrentView('staff');
       } else {
         setCurrentView('home');
       }
@@ -88,6 +118,11 @@ export default function App() {
       return;
     }
     if (nextView === 'doctor' && currentRole !== 'ROLE_DOCTOR') {
+      setCurrentView('auth');
+      setAuthResetSignal((prev) => prev + 1);
+      return;
+    }
+    if (nextView === 'staff' && currentRole !== 'ROLE_STAFF') {
       setCurrentView('auth');
       setAuthResetSignal((prev) => prev + 1);
       return;
@@ -120,6 +155,8 @@ export default function App() {
         ? 'ROLE_ADMIN'
         : role === 'ROLE_DOCTOR'
         ? 'ROLE_DOCTOR'
+        : role === 'ROLE_STAFF'
+        ? 'ROLE_STAFF'
         : 'ROLE_USER';
     setCurrentUser(username);
     setCurrentRole(normalizedRole);
@@ -132,6 +169,9 @@ export default function App() {
     } else if (normalizedRole === 'ROLE_DOCTOR') {
       setDoctorMobileTab('queue');
       setCurrentView('doctor');
+    } else if (normalizedRole === 'ROLE_STAFF') {
+      setStaffActiveTab('consultations');
+      setCurrentView('staff');
     } else {
       setCurrentView('parent-children');
     }
@@ -174,8 +214,8 @@ export default function App() {
 
       <main
         className={`main-content ${isHomeAuthView ? 'main-content--home-auth' : ''} ${
-          currentView === 'doctor' ? 'main-content--his' : ''
-        }`}
+          currentView === 'home' ? 'main-content--home' : ''
+        } ${currentView === 'doctor' ? 'main-content--his' : ''}`}
       >
         {isHomeAuthView && (
           <AuthPage
@@ -190,6 +230,18 @@ export default function App() {
         {currentView === 'home' && (
           <ClinicHomePage
             onBookNow={() => handleNavigate('patient-booking')}
+            onBookSpecialty={(selection) => {
+              if (selection && typeof selection === 'object') {
+                setPreselectedSpecialty(selection.specialtyId || null);
+                setPreselectedBodyRegions(
+                  Array.isArray(selection.regions) ? selection.regions : []
+                );
+              } else {
+                setPreselectedSpecialty(selection);
+                setPreselectedBodyRegions([]);
+              }
+              handleNavigate('patient-booking');
+            }}
             onLookup={() => handleNavigate('patient-lookup')}
           />
         )}
@@ -204,6 +256,10 @@ export default function App() {
             currentRole={currentRole}
             preselectedChildId={preselectedChildId}
             onClearPreselectedChild={() => setPreselectedChildId(null)}
+            preselectedSpecialty={preselectedSpecialty}
+            onClearPreselectedSpecialty={() => setPreselectedSpecialty(null)}
+            preselectedBodyRegions={preselectedBodyRegions}
+            onClearPreselectedBodyRegions={() => setPreselectedBodyRegions([])}
           />
         )}
 
@@ -228,6 +284,15 @@ export default function App() {
           />
         )}
 
+        {currentView === 'staff' && currentRole === 'ROLE_STAFF' && (
+          <StaffSection
+            currentUser={currentUser}
+            showToast={showToast}
+            activeTab={staffActiveTab}
+            onTabChange={setStaffActiveTab}
+          />
+        )}
+
         {currentView === 'admin' && currentRole === 'ROLE_ADMIN' && (
           <AdminSection
             currentUser={currentUser}
@@ -238,7 +303,7 @@ export default function App() {
         )}
       </main>
 
-      <Footer />
+      <Footer onOpenDoctorPortal={() => handleNavigate('auth-doctor')} />
 
       <MobileBottomNav
         currentView={currentView}
@@ -256,7 +321,7 @@ export default function App() {
           {toast.type === 'error' ? (
             <AlertCircle size={18} color="#FCA5A5" style={{ flexShrink: 0 }} />
           ) : (
-            <CheckCircle2 size={18} color="#7DD3FC" style={{ flexShrink: 0 }} />
+            <CheckCircle2 size={18} color="#6dddbd" style={{ flexShrink: 0 }} />
           )}
           <span>{toast.message}</span>
         </div>

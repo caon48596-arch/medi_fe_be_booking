@@ -7,16 +7,13 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
 import com.emedical.booking.dto.UserDTO.BookingRequest;
-import com.emedical.booking.dto.UserDTO.GetAppointmentResponse;
 import com.emedical.booking.dto.UserDTO.LoginRequest;
-import com.emedical.booking.dto.UserDTO.LogoutRequest;
 import com.emedical.booking.dto.UserDTO.RegisterRequest;
 import com.emedical.booking.dto.UserDTO.UpdateUserRequest;
-import com.emedical.booking.dto.UserDTO.VerifyOtpRequest;
-import com.emedical.booking.dto.UserDTO.deleteUserRequest;
 import com.emedical.booking.entity.Appoinment;
 import com.emedical.booking.entity.User;
 import com.emedical.booking.repository.UserRepository;
+import com.emedical.booking.util.ClinicTextUtils;
 
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
@@ -59,7 +56,7 @@ public class UserService {
             throw new RuntimeException("Mật khẩu xác nhận không khớp");
         }
 
-        String phone = parsePhoneDigits(registerRequest.getPhone());
+        String phone = ClinicTextUtils.normalizePhoneDigits(registerRequest.getPhone());
         if (phone == null || !phone.matches(VN_PHONE_REGEX)) {
             throw new RuntimeException("Số điện thoại không hợp lệ (cần đúng 10 số Việt Nam, bắt đầu bằng 03/05/07/08/09)");
         }
@@ -138,34 +135,10 @@ public class UserService {
         return user;
     }
 
-    public boolean verifyOtp(VerifyOtpRequest request) {
-        String id = request.getUsername() != null && !request.getUsername().isBlank()
-                ? request.getUsername()
-                : request.getEmail();
-        verifyLoginOtp(id, request.getOtp());
-        return true;
-    }
-
-    public User login(LoginRequest loginRequest) {
-        User user = authenticateCredentials(loginRequest);
-        log.info("Đăng nhập thành công: {}", user.getUsername());
-        return user;
-    }
-
     public User logout(String username) {
         log.info("Đang xử lí đăng xuất tài khoản: {}", username);
         return userRepository.findByUsername(username)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy tài khoản"));
-    }
-
-    public User logout(LogoutRequest logoutRequest) {
-        return logout(logoutRequest != null ? logoutRequest.getUsername() : null);
-    }
-
-    public List<Appoinment> getAppoinments(GetAppointmentResponse request) {
-        return appoinmentService.getAppointmentsForUser(
-                request != null ? request.getUsername() : null,
-                request != null ? request.getId() : null);
     }
 
     public Appoinment booking(BookingRequest bookingRequest) {
@@ -201,9 +174,9 @@ public class UserService {
             user.setAddress(updateUserRequest.getAddress());
         }
         if (updateUserRequest.getPhone() != null) {
-            user.setPhone(parsePhoneDigits(updateUserRequest.getPhone()));
+            user.setPhone(ClinicTextUtils.normalizePhoneDigits(updateUserRequest.getPhone()));
         } else if (updateUserRequest.getPhoneNumber() != null) {
-            String parsed = parsePhoneDigits(updateUserRequest.getPhoneNumber());
+            String parsed = ClinicTextUtils.normalizePhoneDigits(updateUserRequest.getPhoneNumber());
             if (parsed != null) {
                 user.setPhone(parsed);
             }
@@ -218,10 +191,6 @@ public class UserService {
                 .orElseThrow(() -> new RuntimeException("User does not exist"));
         userRepository.delete(user);
         return user;
-    }
-
-    public User deleteUser(deleteUserRequest deleteUserRequest) {
-        return deleteUser(deleteUserRequest != null ? deleteUserRequest.getId() : null);
     }
 
     private User authenticateCredentials(LoginRequest loginRequest) {
@@ -259,18 +228,10 @@ public class UserService {
         if (byEmail.isPresent()) {
             return byEmail;
         }
-        String digits = parsePhoneDigits(trimmed);
+        String digits = ClinicTextUtils.normalizePhoneDigits(trimmed);
         if (digits != null && digits.matches(VN_PHONE_REGEX)) {
             return userRepository.findByPhone(digits);
         }
         return Optional.empty();
-    }
-
-    private String parsePhoneDigits(String rawPhone) {
-        if (rawPhone == null || rawPhone.isBlank()) {
-            return null;
-        }
-        String digits = rawPhone.replaceAll("[^0-9]", "");
-        return digits.isEmpty() ? null : digits;
     }
 }

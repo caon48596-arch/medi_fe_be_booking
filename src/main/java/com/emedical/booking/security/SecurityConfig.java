@@ -62,6 +62,7 @@ public class SecurityConfig {
                                 "/manifest.webmanifest",
                                 "/favicon.ico",
                                 "/icons/**",
+                                "/images/**",
                                 "/error",
                                 "/health",
                                 "/api/health",
@@ -70,11 +71,9 @@ public class SecurityConfig {
                                 "/auth/**",
                                 "/api/auth/**",
                                 "/user/register", "/api/user/register",
-                                "/user/verify-otp", "/api/user/verify-otp",
                                 "/user/verify-login-otp", "/api/user/verify-login-otp",
                                 "/user/login", "/api/user/login",
                                 "/user/logout", "/api/user/logout",
-                                "/doctor/verify-otp", "/api/doctor/verify-otp",
                                 "/doctor/verify-login-otp", "/api/doctor/verify-login-otp",
                                 "/doctor/login", "/api/doctor/login",
                                 "/doctor/logout", "/api/doctor/logout",
@@ -85,10 +84,12 @@ public class SecurityConfig {
                                 "/doctor-slots/read", "/api/doctor-slots/read",
                                 "/doctor-slots/available", "/api/doctor-slots/available",
                                 "/catalog/**", "/api/catalog/**",
+                                "/consultations/public", "/api/consultations/public",
                                 "/appointment/public/**", "/api/appointment/public/**")
                         .permitAll()
 
                         .requestMatchers("/admin/**", "/api/admin/**", "/doctor/register", "/api/doctor/register").hasRole("ADMIN")
+                        .requestMatchers("/staff/**", "/api/staff/**").hasAnyRole("STAFF", "ADMIN")
                         .requestMatchers("/user/all", "/api/user/all", "/user/deleteUser/**", "/api/user/deleteUser/**").hasRole("ADMIN")
                         .requestMatchers("/children/**", "/api/children/**").hasAnyRole("USER", "DOCTOR", "ADMIN")
                         .requestMatchers("/health-metrics/**", "/api/health-metrics/**").hasAnyRole("USER", "DOCTOR", "ADMIN")

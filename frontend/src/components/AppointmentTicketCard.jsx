@@ -156,14 +156,14 @@ export default function AppointmentTicketCard({
       ctx.fillRect(0, 0, canvas.width, canvas.height);
 
       // Top header bar
-      ctx.fillStyle = '#0284C7';
+      ctx.fillStyle = '#244d54';
       ctx.fillRect(0, 0, canvas.width, 84);
 
       ctx.fillStyle = '#FFFFFF';
       ctx.font = 'bold 22px sans-serif';
       ctx.fillText(HOSPITAL_NAME.toUpperCase(), 32, 38);
       ctx.font = '16px sans-serif';
-      ctx.fillStyle = '#E0F2FE';
+      ctx.fillStyle = '#d9f2ec';
       ctx.fillText('PHIẾU HẸN KHÁM BỆNH', 32, 66);
 
       // Appointment ID badge on top right
@@ -183,7 +183,7 @@ export default function AppointmentTicketCard({
 
       let y = 132;
       rows.forEach(([label, value]) => {
-        ctx.fillStyle = '#64748B';
+        ctx.fillStyle = '#4d4d4d';
         ctx.font = 'bold 16px sans-serif';
         ctx.fillText(label, 32, y);
         ctx.fillStyle = '#0F172A';
@@ -199,7 +199,7 @@ export default function AppointmentTicketCard({
       ctx.lineWidth = 1.5;
       ctx.strokeRect(32, 310, 520, 140);
 
-      ctx.fillStyle = '#0369A1';
+      ctx.fillStyle = '#244d54';
       ctx.font = 'bold 15px sans-serif';
       ctx.fillText('Lưu ý chuẩn bị trước khi khám:', 48, 336);
 

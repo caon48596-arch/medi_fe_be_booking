@@ -22,6 +22,7 @@ import com.emedical.booking.dto.UserDTO.BookingRequest;
 import com.emedical.booking.entity.Appoinment;
 import com.emedical.booking.entity.Doctor;
 import com.emedical.booking.entity.User;
+import com.emedical.booking.security.SecurityHelper;
 import com.emedical.booking.service.AppoinmentService;
 import com.emedical.booking.service.DoctorService;
 import com.emedical.booking.service.UserService;
@@ -50,6 +51,13 @@ public class AppoinmentController {
             @RequestParam String phone) {
         Appoinment appoinment = appoinmentService.lookupGuestAppointment(appointmentId, phone);
         return ResponseEntity.ok(new ResponseDTO<>(true, "Tra cứu lịch hẹn thành công", appoinment));
+    }
+
+    @GetMapping("/public/by-phone")
+    public ResponseEntity<ResponseDTO<List<Appoinment>>> lookupGuestAppointmentsByPhone(
+            @RequestParam String phone) {
+        List<Appoinment> appointments = appoinmentService.lookupGuestAppointmentsByPhone(phone);
+        return ResponseEntity.ok(new ResponseDTO<>(true, "Tra cứu danh sách lịch hẹn thành công", appointments));
     }
 
     @PostMapping("/public/cancel")
@@ -100,8 +108,8 @@ public class AppoinmentController {
     public ResponseEntity<ResponseDTO<Appoinment>> createAppointment(
             @RequestBody AppoinmentRequestDTO appoinmentRequestDTO,
             Authentication authentication) {
-        requireAuthenticated(authentication);
-        if (!isAdmin(authentication)) {
+        SecurityHelper.requireAuthenticated(authentication);
+        if (!SecurityHelper.isAdmin(authentication)) {
             User currentUser = userService.getByUsername(authentication.getName());
             if (appoinmentRequestDTO.getPatienId() != null
                     && !appoinmentRequestDTO.getPatienId().equals(currentUser.getUser_id())) {
@@ -118,17 +126,17 @@ public class AppoinmentController {
             @RequestBody(required = false) AppoinmentRequestDTO appoinmentRequestDTO,
             @RequestParam(required = false) Long patientId,
             Authentication authentication) {
-        requireAuthenticated(authentication);
+        SecurityHelper.requireAuthenticated(authentication);
         Long targetPatientId = patientId != null
                 ? patientId
                 : (appoinmentRequestDTO != null ? appoinmentRequestDTO.getPatienId() : null);
 
-        if (isAdmin(authentication)) {
+        if (SecurityHelper.isAdmin(authentication)) {
             List<Appoinment> appoinments = appoinmentService.readAppointments(targetPatientId);
             return ResponseEntity.ok(new ResponseDTO<>(true, "Reading appointments successfully", appoinments));
         }
 
-        if (hasRole(authentication, "ROLE_DOCTOR")) {
+        if (SecurityHelper.isDoctor(authentication)) {
             if (targetPatientId != null) {
                 throw new AccessDeniedException("Bác sĩ không có quyền tra cứu toàn bộ lịch theo patientId bất kỳ");
             }
@@ -153,6 +161,9 @@ public class AppoinmentController {
             throw new RuntimeException("Cần cung cấp appoinmentId để cập nhật lịch hẹn");
         }
         appoinmentService.verifyAppointmentAccess(appoinmentRequestDTO.getAppoinmentId(), authentication);
+        if (!SecurityHelper.isStaff(authentication) && appoinmentRequestDTO.getStatus() != null) {
+            throw new AccessDeniedException("Bệnh nhân không có quyền tự thay đổi trạng thái lịch hẹn");
+        }
         Appoinment appoinment = appoinmentService.updateAppoinment(appoinmentRequestDTO);
         return ResponseEntity.ok(new ResponseDTO<>(true, "Updating appointment successfully", appoinment));
     }
@@ -173,20 +184,5 @@ public class AppoinmentController {
         appoinmentService.verifyAppointmentAccess(id, authentication);
         Appoinment appoinment = appoinmentService.deleteAppointment(id);
         return ResponseEntity.ok(new ResponseDTO<>(true, "Xóa lịch hẹn thành công", appoinment));
-    }
-
-    private void requireAuthenticated(Authentication authentication) {
-        if (authentication == null || !authentication.isAuthenticated()) {
-            throw new AccessDeniedException("Vui lòng đăng nhập để tiếp tục");
-        }
-    }
-
-    private boolean isAdmin(Authentication authentication) {
-        return hasRole(authentication, "ROLE_ADMIN");
-    }
-
-    private boolean hasRole(Authentication authentication, String role) {
-        return authentication != null && authentication.getAuthorities().stream()
-                .anyMatch(a -> role.equals(a.getAuthority()));
     }
 }
